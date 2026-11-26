@@ -214,11 +214,26 @@ func TestSchemas(t *testing.T) {
 		{"user my_newsletters ok", userSchema, `{"action":"my_newsletters"}`, false},
 		{"user my_contacts_detailed ok", userSchema, `{"action":"my_contacts_detailed","device_id":"dev2"}`, false},
 		{"user bad action", userSchema, `{"action":"change_avatar"}`, true},
+
+		{"label list ok", labelSchema, `{"action":"list"}`, false},
+		{"label sync ok", labelSchema, `{"action":"sync","device_id":"dev2"}`, false},
+		{"label create ok", labelSchema, `{"action":"create","name":"VIP","color":0}`, false},
+		{"label create missing color", labelSchema, `{"action":"create","name":"VIP"}`, true},
+		{"label create color out of range", labelSchema, `{"action":"create","name":"VIP","color":20}`, true},
+		{"label update ok", labelSchema, `{"action":"update","label_id":"5","color":3}`, false},
+		{"label update nothing to change", labelSchema, `{"action":"update","label_id":"5"}`, true},
+		{"label delete missing id", labelSchema, `{"action":"delete"}`, true},
+		{"label label_chat ok", labelSchema, `{"action":"label_chat","label_id":"5","chat_jid":"628"}`, false},
+		{"label unlabel_chat missing chat", labelSchema, `{"action":"unlabel_chat","label_id":"5"}`, true},
+		{"label label_message ok", labelSchema, `{"action":"label_message","label_id":"5","chat_jid":"628","message_id":"X"}`, false},
+		{"label label_message missing message", labelSchema, `{"action":"label_message","label_id":"5","chat_jid":"628"}`, true},
+		{"label message_labels ok", labelSchema, `{"action":"message_labels","chat_jid":"628","message_id":"X"}`, false},
+		{"label bad action", labelSchema, `{"action":"rename"}`, true},
 	}
 
 	// compile each schema once
 	compiled := map[string]*jsonschema.Schema{}
-	for _, raw := range []string{sendSchema, scheduleSchema, messageSchema, chatSchema, groupSchema, appSchema, newsletterSchema, userSchema} {
+	for _, raw := range []string{sendSchema, scheduleSchema, messageSchema, chatSchema, groupSchema, appSchema, newsletterSchema, userSchema, labelSchema} {
 		compiled[raw] = compileSchema(t, raw)
 	}
 

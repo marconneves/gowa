@@ -181,6 +181,7 @@ func restServer(_ *cobra.Command, _ []string) {
 		rest.InitRestSend(r, sendUsecase)
 		rest.InitRestSchedule(r, scheduleUsecase)
 		rest.InitRestUser(r, userUsecase)
+		rest.InitRestLabel(r, labelUsecase)
 		rest.InitRestMessage(r, messageUsecase, sendUsecase)
 		rest.InitRestGroup(r, groupUsecase)
 		rest.InitRestNewsletter(r, newsletterUsecase)
@@ -203,6 +204,7 @@ func restServer(_ *cobra.Command, _ []string) {
 			Schedule:   scheduleUsecase,
 			Chat:       chatUsecase,
 			User:       userUsecase,
+			Label:      labelUsecase,
 			Message:    messageUsecase,
 			Group:      groupUsecase,
 			Newsletter: newsletterUsecase,

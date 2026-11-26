@@ -222,3 +222,26 @@ const userSchema = `{
     {"if": {"properties": {"action": {"const": "set_push_name"}}}, "then": {"required": ["push_name"]}}
   ]
 }`
+
+const labelSchema = `{
+  "type": "object",
+  "required": ["action"],
+  "properties": {
+    "action": {"type": "string", "enum": ["list","sync","create","update","delete","label_chat","unlabel_chat","chat_labels","label_chats","label_message","unlabel_message","message_labels","label_messages"], "description": "WhatsApp Business labels of this account. list and sync (rebuild from WhatsApp) read the stored labels; create/update/delete edit labels; label_chat/unlabel_chat and label_message/unlabel_message put a label on or take it off a chat or message; chat_labels, message_labels, label_chats and label_messages look labels up. Writes need a WhatsApp Business account."},
+    "device_id": {"type": "string", "description": "Act as this device instead of the connection default"},
+    "label_id": {"type": "string", "minLength": 1, "description": "Label ID from list"},
+    "name": {"type": "string", "minLength": 1, "maxLength": 100, "description": "create/update: label name"},
+    "color": {"type": "integer", "minimum": 0, "maximum": 19, "description": "create/update: palette color index (0-19)"},
+    "chat_jid": {"type": "string", "description": "Chat JID or phone number: a bare number becomes a user JID; @lid and @g.us JIDs are accepted"},
+    "message_id": {"type": "string", "description": "label_message/unlabel_message/message_labels: message ID in chat_jid"}
+  },
+  "allOf": [
+    {"if": {"properties": {"action": {"const": "create"}}}, "then": {"required": ["name", "color"]}},
+    {"if": {"properties": {"action": {"const": "update"}}}, "then": {"required": ["label_id"], "anyOf": [{"required": ["name"]}, {"required": ["color"]}]}},
+    {"if": {"properties": {"action": {"enum": ["delete","label_chats","label_messages"]}}}, "then": {"required": ["label_id"]}},
+    {"if": {"properties": {"action": {"enum": ["label_chat","unlabel_chat"]}}}, "then": {"required": ["label_id", "chat_jid"]}},
+    {"if": {"properties": {"action": {"const": "chat_labels"}}}, "then": {"required": ["chat_jid"]}},
+    {"if": {"properties": {"action": {"enum": ["label_message","unlabel_message"]}}}, "then": {"required": ["label_id", "chat_jid", "message_id"]}},
+    {"if": {"properties": {"action": {"const": "message_labels"}}}, "then": {"required": ["chat_jid", "message_id"]}}
+  ]
+}`

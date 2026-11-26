@@ -111,6 +111,7 @@ func registerMcpOAuth(app *fiber.App, dm *whatsapp.DeviceManager) (*mcpoauth.Ser
 		Schedule:   scheduleUsecase,
 		Chat:       chatUsecase,
 		User:       userUsecase,
+		Label:      labelUsecase,
 		Message:    messageUsecase,
 		Group:      groupUsecase,
 		Newsletter: newsletterUsecase,

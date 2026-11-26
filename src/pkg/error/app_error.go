@@ -92,4 +92,25 @@ var (
 	ErrSessionSaved          = sessionSavedError("your session have been saved, please wait to connect 2 second and refresh again")
 	ErrDeviceNotFound        = notFoundError("device not found")
 	ErrScheduledSendNotFound = notFoundError("scheduled send not found")
+	ErrLabelNotFound         = notFoundError("label not found")
 )
+
+// NotBusinessAccountError is returned when a WhatsApp Business feature, such
+// as editing labels, is used with a consumer account.
+type NotBusinessAccountError string
+
+func (err NotBusinessAccountError) Error() string {
+	return string(err)
+}
+
+// ErrCode will return the error code based on the error data type
+func (err NotBusinessAccountError) ErrCode() string {
+	return "NOT_BUSINESS_ACCOUNT"
+}
+
+// StatusCode will return the HTTP status code based on the error data type
+func (err NotBusinessAccountError) StatusCode() int {
+	return http.StatusForbidden
+}
+
+var ErrNotBusinessAccount = NotBusinessAccountError("labels can only be changed from a WhatsApp Business account; this device is logged in with a consumer WhatsApp account")

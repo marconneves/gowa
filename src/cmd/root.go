@@ -18,6 +18,7 @@ import (
 	domainChatStorage "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/chatstorage"
 	domainDevice "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/device"
 	domainGroup "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/group"
+	domainLabel "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/label"
 	domainMessage "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/message"
 	domainNewsletter "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/newsletter"
 	domainSend "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/send"
@@ -49,6 +50,7 @@ var (
 	sendUsecase       domainSend.ISendUsecase
 	scheduleUsecase   domainSend.IScheduleUsecase
 	userUsecase       domainUser.IUserUsecase
+	labelUsecase      domainLabel.ILabelUsecase
 	messageUsecase    domainMessage.IMessageUsecase
 	groupUsecase      domainGroup.IGroupUsecase
 	newsletterUsecase domainNewsletter.INewsletterUsecase
@@ -227,6 +229,9 @@ func initEnvConfig() {
 	}
 	if viper.IsSet("whatsapp_auto_mark_read") {
 		config.WhatsappAutoMarkRead = viper.GetBool("whatsapp_auto_mark_read")
+	}
+	if viper.IsSet("whatsapp_label_auto_sync") {
+		config.WhatsappLabelAutoSync = viper.GetBool("whatsapp_label_auto_sync")
 	}
 	if viper.IsSet("whatsapp_auto_download_media") {
 		config.WhatsappAutoDownloadMedia = viper.GetBool("whatsapp_auto_download_media")
@@ -528,6 +533,12 @@ func initFlags() {
 		"auto-mark-read", "",
 		config.WhatsappAutoMarkRead,
 		`auto mark incoming messages as read --auto-mark-read <true/false> | example: --auto-mark-read=true`,
+	)
+	rootCmd.PersistentFlags().BoolVarP(
+		&config.WhatsappLabelAutoSync,
+		"label-auto-sync", "",
+		config.WhatsappLabelAutoSync,
+		`rebuild each device's WhatsApp labels from app state once after pairing --label-auto-sync <true/false> | example: --label-auto-sync=false`,
 	)
 	rootCmd.PersistentFlags().BoolVarP(
 		&config.WhatsappAutoDownloadMedia,
@@ -847,6 +858,7 @@ func initApp() {
 	scheduleUsecase = scheduleService
 	sendUsecase = usecase.NewScheduledSendService(baseSendUsecase, scheduleService)
 	userUsecase = usecase.NewUserService(chatStorageRepo)
+	labelUsecase = usecase.NewLabelService(chatStorageRepo)
 	messageUsecase = usecase.NewMessageService(chatStorageRepo)
 	groupUsecase = usecase.NewGroupService()
 	newsletterUsecase = usecase.NewNewsletterService()
