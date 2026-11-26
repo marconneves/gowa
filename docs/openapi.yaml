@@ -37,6 +37,8 @@ tags:
     description: Group setting
   - name: newsletter
     description: newsletter setting
+  - name: label
+    description: WhatsApp Business labels (create/edit/delete, apply to chats and messages). See docs/labels.md.
   - name: chatwoot
     description: Chatwoot integration for customer support
 security:
@@ -1336,10 +1338,10 @@ paths:
       description: |
         Lists the labels of the device: WhatsApp Business labels and the chat lists of
         the WhatsApp app, which reach linked devices as the same app state records.
-        Labels are stored as their `label_edit` and `label_jid` app state changes arrive,
-        whatever `WHATSAPP_WEBHOOK_EVENTS` says. A device paired before label storage
-        existed, or labels created before pairing, show up only after
-        `POST /user/my/labels/sync`. Deleted labels are left out. `chat_count` counts
+        Labels are stored as their `label_edit`, `label_jid` and `label_message` app state
+        changes arrive, whatever `WHATSAPP_WEBHOOK_EVENTS` says. Labels that existed before
+        pairing are loaded by the automatic sync that runs once per device after pairing
+        (`WHATSAPP_LABEL_AUTO_SYNC`, default on) or by `POST /user/my/labels/sync`. Deleted labels are left out. `chat_count` counts
         the chats returned by `/user/my/labels/{label_id}/chats`.
       parameters:
         - $ref: '#/components/parameters/DeviceIdHeader'
@@ -1356,6 +1358,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorInternalServer'
+    post:
+      operationId: userMyCreateLabel
+      tags:
+        - label
+      summary: Create a label
+      description: |
+        Creates a WhatsApp Business label. The new label gets the next free numeric ID and is
+        placed after the existing labels.
+        Needs a WhatsApp Business account (403 `NOT_BUSINESS_ACCOUNT` otherwise). The change is
+        sent as a WhatsApp app state patch, appears on the phone and other linked devices, and
+        is stored at once; the `label.*` webhook for it follows when WhatsApp echoes it back.
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateLabelRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LabelResponse'
+        '400':
+          description: Bad Request (validation)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '403':
+          description: The account is not a WhatsApp Business account (code NOT_BUSINESS_ACCOUNT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorInternalServer'
   /user/my/labels/sync:
     post:
       operationId: userMySyncLabels
@@ -1364,11 +1410,14 @@ paths:
       summary: Rebuild the stored labels from WhatsApp
       description: |
         Fetches the `regular` app state collection, which carries labels, again from
-        WhatsApp and stores every label and labeled chat in it. Labels and chats that
-        the fetch no longer contains are then removed. The fetch is read-only on
-        WhatsApp's side. While it runs, the `label.edit` and `label.association`
-        webhooks are sent again for every label record it fetches. Returns the
-        labels as `GET /user/my/labels` does.
+        WhatsApp and stores every label, labeled chat and labeled message in it. Labels
+        and associations that the fetch no longer contains are then removed. The fetch is
+        read-only on WhatsApp's side. The replayed records rewrite the store only: no
+        `label.edit` or `label.association` webhook is sent for them. Returns the labels
+        as `GET /user/my/labels` does.
+
+        The same sync runs once per device automatically after pairing (or on the first
+        connection after upgrading) unless `WHATSAPP_LABEL_AUTO_SYNC=false`.
       parameters:
         - $ref: '#/components/parameters/DeviceIdHeader'
       responses:
@@ -1417,6 +1466,348 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorBadRequest'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorInternalServer'
+  /user/my/labels/{label_id}/update:
+    post:
+      operationId: userMyUpdateLabel
+      tags:
+        - label
+      summary: Rename a label or change its color
+      description: |
+        Changes the name and/or color of a label; an omitted field keeps its value. The label's
+        order, predefined ID and type are sent unchanged. Immutable labels are refused (400).
+        Needs a WhatsApp Business account (403 `NOT_BUSINESS_ACCOUNT` otherwise). The change is
+        sent as a WhatsApp app state patch, appears on the phone and other linked devices, and
+        is stored at once; the `label.*` webhook for it follows when WhatsApp echoes it back.
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+        - name: label_id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: '5'
+          description: Label ID from `/user/my/labels`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateLabelRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LabelResponse'
+        '400':
+          description: Bad Request (validation)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '403':
+          description: The account is not a WhatsApp Business account (code NOT_BUSINESS_ACCOUNT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '404':
+          description: Label not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorNotFound'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorInternalServer'
+  /user/my/labels/{label_id}/delete:
+    post:
+      operationId: userMyDeleteLabel
+      tags:
+        - label
+      summary: Delete a label
+      description: |
+        Deletes a label on WhatsApp and removes it, with its chat and message associations,
+        from the store. Immutable labels are refused (400).
+        Needs a WhatsApp Business account (403 `NOT_BUSINESS_ACCOUNT` otherwise). The change is
+        sent as a WhatsApp app state patch, appears on the phone and other linked devices, and
+        is stored at once; the `label.*` webhook for it follows when WhatsApp echoes it back.
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+        - name: label_id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: '5'
+          description: Label ID from `/user/my/labels`
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteLabelResponse'
+        '400':
+          description: Bad Request (validation)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '403':
+          description: The account is not a WhatsApp Business account (code NOT_BUSINESS_ACCOUNT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '404':
+          description: Label not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorNotFound'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorInternalServer'
+  /user/my/labels/{label_id}/messages:
+    get:
+      operationId: userMyLabelMessages
+      tags:
+        - label
+      summary: Get the messages of a label
+      description: |
+        Lists the messages that carry the label, sorted by chat and message ID. As for chats,
+        a chat stored under its LID is reported with its phone JID when the LID store maps it,
+        and `chat_lid` is set.
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+        - name: label_id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: '5'
+          description: Label ID from `/user/my/labels`
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LabelMessagesResponse'
+        '404':
+          description: Label not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorNotFound'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorInternalServer'
+  /chat/{chat_jid}/labels:
+    get:
+      operationId: chatLabels
+      tags:
+        - label
+      summary: Get the labels of a chat
+      description: |
+        Lists the stored labels on the chat, whichever of its phone JID or LID WhatsApp keyed
+        the label by. Works for any account (consumer chat lists included).
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+        - in: path
+          name: chat_jid
+          schema:
+            type: string
+          required: true
+          description: Chat JID (phone@s.whatsapp.net, LID@lid or groupid@g.us). Percent-encoded values are accepted.
+          example: '6289685028129@s.whatsapp.net'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatLabelsResponse'
+        '400':
+          description: Bad Request (validation)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorInternalServer'
+  /chat/{chat_jid}/label:
+    post:
+      operationId: labelChat
+      tags:
+        - label
+      summary: Put a label on a chat or take it off
+      description: |
+        `labeled: true` adds the label to the chat, `false` removes it. A user chat is written
+        under the key WhatsApp already uses for it; otherwise under its LID once the account's
+        chats moved to LIDs, or its phone JID before that. Removing sends the change for every
+        key the label is stored under.
+        Needs a WhatsApp Business account (403 `NOT_BUSINESS_ACCOUNT` otherwise). The change is
+        sent as a WhatsApp app state patch, appears on the phone and other linked devices, and
+        is stored at once; the `label.*` webhook for it follows when WhatsApp echoes it back.
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+        - in: path
+          name: chat_jid
+          schema:
+            type: string
+          required: true
+          description: Chat JID (phone@s.whatsapp.net, LID@lid or groupid@g.us). Percent-encoded values are accepted.
+          example: '6289685028129@s.whatsapp.net'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatLabelRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatLabelResponse'
+        '400':
+          description: Bad Request (validation)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '403':
+          description: The account is not a WhatsApp Business account (code NOT_BUSINESS_ACCOUNT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '404':
+          description: Label not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorNotFound'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorInternalServer'
+  /message/{message_id}/labels:
+    get:
+      operationId: messageLabels
+      tags:
+        - label
+      summary: Get the labels of a message
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+        - in: path
+          name: message_id
+          schema:
+            type: string
+          required: true
+          example: '3EB0B430B6F8F1D0E053AC120E0A9E5C'
+        - in: query
+          name: phone
+          schema:
+            type: string
+          required: true
+          description: Chat of the message (phone number, user JID, LID or group JID)
+          example: '6289685028129'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageLabelsResponse'
+        '400':
+          description: Bad Request (validation)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorInternalServer'
+  /message/{message_id}/label:
+    post:
+      operationId: labelMessage
+      tags:
+        - label
+      summary: Put a label on a message or take it off
+      description: |
+        `labeled: true` adds the label to one message of the chat given in `phone`, `false`
+        removes it. The message key (from me, group sender) is read from the stored message.
+        Needs a WhatsApp Business account (403 `NOT_BUSINESS_ACCOUNT` otherwise). The change is
+        sent as a WhatsApp app state patch, appears on the phone and other linked devices, and
+        is stored at once; the `label.*` webhook for it follows when WhatsApp echoes it back.
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+        - in: path
+          name: message_id
+          schema:
+            type: string
+          required: true
+          example: '3EB0B430B6F8F1D0E053AC120E0A9E5C'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageLabelRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageLabelResponse'
+        '400':
+          description: Bad Request (validation)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '403':
+          description: The account is not a WhatsApp Business account (code NOT_BUSINESS_ACCOUNT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '404':
+          description: Label not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorNotFound'
         '500':
           description: Internal Server Error
           content:
@@ -6640,6 +7031,223 @@ components:
           type: string
           description: LID the label was stored under; omitted when it was stored under a phone-number or group JID.
           example: "123456789012345@lid"
+
+    LabelColor:
+      type: integer
+      minimum: 0
+      maximum: 19
+      description: Palette index of the WhatsApp Business label colors (0-19), not an RGB value.
+      example: 3
+    Label:
+      type: object
+      required: [label_id, name, color]
+      properties:
+        label_id:
+          type: string
+          example: "13"
+        name:
+          type: string
+          example: "VIP"
+        color:
+          $ref: '#/components/schemas/LabelColor'
+        type:
+          type: string
+          example: "CUSTOM"
+        predefined_id:
+          type: integer
+          example: 0
+        order_index:
+          type: integer
+          example: 6
+        is_active:
+          type: boolean
+        is_immutable:
+          type: boolean
+    CreateLabelRequest:
+      type: object
+      required: [name, color]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: "VIP"
+        color:
+          $ref: '#/components/schemas/LabelColor'
+    UpdateLabelRequest:
+      type: object
+      description: At least one of name and color.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: "VIP customer"
+        color:
+          $ref: '#/components/schemas/LabelColor'
+    LabelResponse:
+      type: object
+      properties:
+        code:
+          type: string
+          example: "SUCCESS"
+        message:
+          type: string
+          example: "Label created"
+        results:
+          $ref: '#/components/schemas/Label'
+    DeleteLabelResponse:
+      type: object
+      properties:
+        code:
+          type: string
+          example: "SUCCESS"
+        message:
+          type: string
+          example: "Label deleted"
+        results:
+          type: object
+          properties:
+            label_id:
+              type: string
+              example: "13"
+            deleted:
+              type: boolean
+              example: true
+    ChatLabelRequest:
+      type: object
+      required: [label_id, labeled]
+      properties:
+        label_id:
+          type: string
+          example: "13"
+        labeled:
+          type: boolean
+          description: true adds the label, false removes it
+          example: true
+    ChatLabelResponse:
+      type: object
+      properties:
+        code:
+          type: string
+          example: "SUCCESS"
+        message:
+          type: string
+          example: "Label added to chat"
+        results:
+          type: object
+          properties:
+            chat_jid:
+              type: string
+              example: "6289685028129@s.whatsapp.net"
+            label_id:
+              type: string
+              example: "13"
+            labeled:
+              type: boolean
+              example: true
+    ChatLabelsResponse:
+      type: object
+      properties:
+        code:
+          type: string
+          example: "SUCCESS"
+        message:
+          type: string
+          example: "Success get chat labels"
+        results:
+          type: object
+          properties:
+            chat_jid:
+              type: string
+              example: "6289685028129@s.whatsapp.net"
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Label'
+    MessageLabelRequest:
+      type: object
+      required: [phone, label_id, labeled]
+      properties:
+        phone:
+          type: string
+          description: Chat of the message (phone number, user JID, LID or group JID)
+          example: "6289685028129"
+        label_id:
+          type: string
+          example: "13"
+        labeled:
+          type: boolean
+          example: true
+    MessageLabelResponse:
+      type: object
+      properties:
+        code:
+          type: string
+          example: "SUCCESS"
+        message:
+          type: string
+          example: "Label added to message"
+        results:
+          type: object
+          properties:
+            message_id:
+              type: string
+            chat_jid:
+              type: string
+            label_id:
+              type: string
+            labeled:
+              type: boolean
+    MessageLabelsResponse:
+      type: object
+      properties:
+        code:
+          type: string
+          example: "SUCCESS"
+        message:
+          type: string
+          example: "Success get message labels"
+        results:
+          type: object
+          properties:
+            message_id:
+              type: string
+            chat_jid:
+              type: string
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/Label'
+    LabelMessagesResponse:
+      type: object
+      properties:
+        code:
+          type: string
+          example: "SUCCESS"
+        message:
+          type: string
+          example: "Success get label messages"
+        results:
+          type: object
+          properties:
+            label_id:
+              type: string
+              example: "13"
+            data:
+              type: array
+              items:
+                type: object
+                properties:
+                  chat_jid:
+                    type: string
+                    example: "6289685028129@s.whatsapp.net"
+                  chat_lid:
+                    type: string
+                    example: "123456789012345@lid"
+                  message_id:
+                    type: string
+                    example: "3EB0B430B6F8F1D0E053AC120E0A9E5C"
 
     GroupParticipantRequestItem:
       type: object

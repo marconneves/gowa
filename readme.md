@@ -50,6 +50,7 @@ release notes and `GET /app/info` when using a pinned binary or container tag.
 
 - [Experimental interactive messages](./docs/interactive-messages.md) covers native-flow buttons, location requests, and image carousels. `POST /send/interactive` (and MCP `whatsapp_send` `type: interactive`) is immediate-only; recipient compatibility varies.
 - [Webhook payloads](./docs/webhook-payload.md) describes event schemas and signing.
+- [Labels](./docs/labels.md) covers WhatsApp Business labels: store, sync, REST/MCP writes and webhooks.
 - [Chatwoot](./docs/chatwoot.md), [MCP OAuth](./docs/mcp-oauth.md), [Neon](./docs/neon.md), and [media storage](./docs/media-storage.md) provide integration and operations guides.
 - [OpenAPI](./docs/openapi.yaml) defines the machine-readable REST contract, including `/send/interactive`.
 
@@ -190,7 +191,7 @@ release notes and `GET /app/info` when using a pinned binary or container tag.
   | `group.info`         | Group name (subject) changed                  |
   | `group.joined`       | You were added to a group                     |
   | `label.edit`         | WhatsApp label metadata changed               |
-  | `label.association`  | Label applied to or removed from a chat       |
+  | `label.association`  | Label applied to or removed from a chat or message |
   | `newsletter.joined`  | You subscribed to a newsletter/channel        |
   | `newsletter.left`    | You unsubscribed from a newsletter            |
   | `newsletter.message` | Live counter updates from an active `/newsletter/live-updates` subscription |
@@ -284,6 +285,7 @@ To use environment variables:
 | `CHAT_STORAGE_MAX_OPEN_CONNS`           | Maximum concurrent SQLite connections for chat storage        | `5`                                          | `CHAT_STORAGE_MAX_OPEN_CONNS=10`              |
 | `WHATSAPP_AUTO_REPLY`                   | Auto-reply message                                            | -                                            | `WHATSAPP_AUTO_REPLY="Auto reply message"`    |
 | `WHATSAPP_AUTO_MARK_READ`               | Auto-mark incoming messages as read                           | `false`                                      | `WHATSAPP_AUTO_MARK_READ=true`                |
+| `WHATSAPP_LABEL_AUTO_SYNC`              | Rebuild each device's labels from WhatsApp once after pairing | `true`                                       | `WHATSAPP_LABEL_AUTO_SYNC=false`              |
 | `WHATSAPP_AUTO_DOWNLOAD_MEDIA`          | Auto-download media from incoming messages                    | `true`                                       | `WHATSAPP_AUTO_DOWNLOAD_MEDIA=false`          |
 | `WHATSAPP_IGNORE_STATUS_MEDIA`          | Ignore downloading status media (status@broadcast)            | `false`                                      | `WHATSAPP_IGNORE_STATUS_MEDIA=true`           |
 | `WHATSAPP_AUTO_REJECT_CALL`             | Auto-reject incoming WhatsApp calls                           | `false`                                      | `WHATSAPP_AUTO_REJECT_CALL=true`              |
@@ -441,7 +443,7 @@ running, the MCP endpoint is available at `http://<host>:<port><base-path>/mcp` 
 
 #### Available MCP Tools
 
-There are eight consolidated tools; agents choose behavior through a `type`/`action` argument instead of one tool per
+There are nine consolidated tools; agents choose behavior through a `type`/`action` argument instead of one tool per
 operation:
 
 | Tool               | `type` / `action` values                                                                                                                                     |
@@ -454,6 +456,7 @@ operation:
 | `whatsapp_app`     | `status`, `login_qr`, `login_code`, `logout`, `reconnect`                                                                                                     |
 | `whatsapp_newsletter` | `follow`, `unfollow`, `info`, `directory`, `messages`, `message_updates`, `live_updates_subscribe`, `live_updates_unsubscribe`, `live_updates_list`        |
 | `whatsapp_user`    | `info`, `check`, `business_profile`, `avatar`, `subscribe_presence`, `set_push_name`, `my_privacy`, `my_groups`, `my_newsletters`, `my_contacts_detailed` |
+| `whatsapp_label`   | `list`, `sync`, `create`, `update`, `delete`, `label_chat`, `unlabel_chat`, `chat_labels`, `label_chats`, `label_message`, `unlabel_message`, `message_labels`, `label_messages` |
 
 `whatsapp_send` also accepts `scheduled_at`, `timezone`, `recurrence`, `weekdays`, `day_of_month`, `end_at`, and
 `occurrence_limit` to schedule the message instead of sending it now (except `interactive`, `chat_presence`, and `presence`); manage the result with `whatsapp_schedule`.
@@ -709,6 +712,14 @@ You may also fork or modify the source code.
 | ✅       | List My Labels                         | GET    | /user/my/labels                     |
 | ✅       | Sync My Labels                         | POST   | /user/my/labels/sync                |
 | ✅       | List Label Chats                       | GET    | /user/my/labels/:label_id/chats     |
+| ✅       | Create Label (Business)                | POST   | /user/my/labels                     |
+| ✅       | Rename / Recolor Label (Business)      | POST   | /user/my/labels/:label_id/update    |
+| ✅       | Delete Label (Business)                | POST   | /user/my/labels/:label_id/delete    |
+| ✅       | List Label Messages                    | GET    | /user/my/labels/:label_id/messages  |
+| ✅       | Get Chat Labels                        | GET    | /chat/:chat_jid/labels              |
+| ✅       | Label / Unlabel Chat (Business)        | POST   | /chat/:chat_jid/label               |
+| ✅       | Get Message Labels                     | GET    | /message/:message_id/labels         |
+| ✅       | Label / Unlabel Message (Business)     | POST   | /message/:message_id/label          |
 | ✅       | Check WhatsApp User                    | GET    | /user/check                         |
 | ✅       | Get Business Profile                   | GET    | /user/business-profile              |
 | ✅       | Send Message                           | POST   | /send/message                       |

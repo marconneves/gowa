@@ -26,7 +26,7 @@ The following events can be received via webhook:
 | `group.info`         | Group name (subject) changed                            |
 | `group.joined`       | You were added to a group                               |
 | `label.edit`         | WhatsApp label metadata changed                         |
-| `label.association`  | Label applied to or removed from a chat                 |
+| `label.association`  | Label applied to or removed from a chat or message      |
 | `newsletter.joined`  | You subscribed to a newsletter/channel                  |
 | `newsletter.left`    | You unsubscribed from a newsletter                      |
 | `newsletter.message` | Live counter updates of a subscribed newsletter         |
@@ -691,15 +691,22 @@ hidden from you, the field is omitted on offline events.
 
 ## Label Events
 
-Label events are triggered when WhatsApp label metadata changes or a label is applied to or removed from a chat. These
-events come from WhatsApp app-state sync and are forwarded as `label.edit` or `label.association`.
-The same changes are stored per device and can be read with `GET /user/my/labels` and
-`GET /user/my/labels/{label_id}/chats`. `POST /user/my/labels/sync` fetches the labels again and sends both events
-once more for every label record it fetches.
+Label events are triggered when a WhatsApp Business label is created, edited or deleted, or when a label is applied to
+or removed from a chat or a single message, on the phone, on another linked device, or through this API. They come
+from WhatsApp app-state sync and are forwarded as `label.edit` or `label.association`.
+
+The same changes are stored per device whatever `WHATSAPP_WEBHOOK_EVENTS` says, and can be read with
+`GET /user/my/labels`, `GET /user/my/labels/{label_id}/chats`, `GET /user/my/labels/{label_id}/messages`,
+`GET /chat/{chat_jid}/labels` and `GET /message/{message_id}/labels`. A full resync (`POST /user/my/labels/sync`, or the
+automatic one after pairing) only rewrites the store: it does not replay the account's labels as webhooks.
+
+Changes made through the API (`POST /user/my/labels`, `/chat/{chat_jid}/label`, `/message/{message_id}/label`, ...) are
+echoed back by WhatsApp and also produce these events, so a consumer that both writes and listens should ignore its own
+echo (for example by remembering the label/chat pair it just changed for a few seconds). See [labels](./labels.md).
 
 ### Label Edit
 
-Triggered when a WhatsApp label is created, renamed, reordered, activated/deactivated, or deleted.
+Triggered when a WhatsApp label is created, renamed, recolored, reordered, activated/deactivated, or deleted.
 
 ```json
 {
@@ -710,20 +717,21 @@ Triggered when a WhatsApp label is created, renamed, reordered, activated/deacti
     "label_id": "9",
     "name": "Important",
     "color": 2,
-    "predefined_id": "1",
+    "predefined_id": 1,
     "deleted": false,
     "order_index": 1,
     "is_active": true,
     "type": "CUSTOM",
-    "is_immutable": false,
-    "mute_end_time_ms": 0
+    "is_immutable": false
   }
 }
 ```
 
-### Label Association
+A delete may arrive without `name`/`color`; the payload then carries the name and color the label had in the store.
 
-Triggered when a chat-level label is applied to or removed from a chat.
+### Label Association (chat)
+
+Triggered when a label is applied to or removed from a chat.
 
 ```json
 {
@@ -731,33 +739,66 @@ Triggered when a chat-level label is applied to or removed from a chat.
   "device_id": "628123456789@s.whatsapp.net",
   "timestamp": "2026-01-22T12:04:00Z",
   "payload": {
+    "association_type": "chat",
     "label_id": "9",
+    "label_name": "Important",
+    "label_color": 2,
     "labeled": true,
-    "chat_id": "120363402106XXXXX@g.us"
+    "chat_id": "628987654321@s.whatsapp.net",
+    "chat_lid": "123456789012345@lid"
   }
 }
 ```
 
+### Label Association (message)
+
+Triggered when a label is applied to or removed from one message.
+
+```json
+{
+  "event": "label.association",
+  "device_id": "628123456789@s.whatsapp.net",
+  "timestamp": "2026-01-22T12:05:00Z",
+  "payload": {
+    "association_type": "message",
+    "label_id": "9",
+    "label_name": "Important",
+    "label_color": 2,
+    "labeled": true,
+    "chat_id": "120363402106XXXXX@g.us",
+    "message_id": "3EB0B430B6F8F1D0E053AC120E0A9E5C",
+    "is_from_me": false
+  }
+}
+```
+
+Consumers that only handle chat labels should check `association_type` (it is `"chat"` on every chat event).
+
 ### Label Event Fields
 
-| **Field**                | **Type** | **Description**                                                                  |
-|--------------------------|----------|----------------------------------------------------------------------------------|
-| `event`                  | string   | `"label.edit"` for label metadata changes, or `"label.association"` for chat labels |
-| `device_id`              | string   | JID of the device that received this event                                       |
-| `timestamp`              | string   | RFC3339 formatted timestamp from the app-state event, or processing time fallback |
-| `payload.label_id`       | string   | WhatsApp label identifier                                                        |
-| `payload.name`           | string   | Label display name (only when included by WhatsApp on `label.edit`)              |
-| `payload.color`          | number   | Label color value (only when included by WhatsApp on `label.edit`)               |
-| `payload.predefined_id`  | string   | Predefined label identifier (only when included by WhatsApp on `label.edit`)      |
-| `payload.deleted`        | boolean  | Whether the label was deleted (only when included by WhatsApp on `label.edit`)    |
-| `payload.order_index`    | number   | Label ordering value (only when included by WhatsApp on `label.edit`)             |
-| `payload.is_active`      | boolean  | Whether the label is active (only when included by WhatsApp on `label.edit`)      |
-| `payload.type`           | string   | WhatsApp label type (only when included by WhatsApp on `label.edit`)              |
-| `payload.is_immutable`   | boolean  | Whether the label is immutable (only when included by WhatsApp on `label.edit`)   |
-| `payload.mute_end_time_ms` | number | Label mute end time in milliseconds (only when included by WhatsApp on `label.edit`) |
-| `payload.labeled`        | boolean  | Whether the label was applied (`true`) or removed (`false`) on `label.association` |
-| `payload.chat_id`        | string   | Chat JID associated with the label on `label.association`                         |
-| `payload.chat_lid`       | string   | Original LID chat identifier when WhatsApp supplied a LID before normalization    |
+| **Field**                  | **Type** | **Description**                                                                               |
+|----------------------------|----------|-----------------------------------------------------------------------------------------------|
+| `event`                    | string   | `"label.edit"` for label changes, or `"label.association"` for chat/message labels            |
+| `device_id`                | string   | JID of the device that received this event                                                    |
+| `timestamp`                | string   | RFC3339 formatted timestamp from the app-state event, or processing time fallback             |
+| `payload.label_id`         | string   | WhatsApp label identifier                                                                     |
+| `payload.name`             | string   | `label.edit`: label name (from WhatsApp, or the stored name on a delete without one)          |
+| `payload.color`            | number   | `label.edit`: color palette index 0-19 (from WhatsApp, or the stored color on a delete)       |
+| `payload.predefined_id`    | number   | `label.edit`: predefined WhatsApp Business label ID (only when included by WhatsApp)          |
+| `payload.deleted`          | boolean  | `label.edit`: whether the label was deleted (only when included by WhatsApp)                  |
+| `payload.order_index`      | number   | `label.edit`: label ordering value (only when included by WhatsApp)                           |
+| `payload.is_active`        | boolean  | `label.edit`: whether the label is active (only when included by WhatsApp)                    |
+| `payload.type`             | string   | `label.edit`: WhatsApp label type, e.g. `CUSTOM`, `PREDEFINED` (only when included)           |
+| `payload.is_immutable`     | boolean  | `label.edit`: whether the label is immutable (only when included by WhatsApp)                 |
+| `payload.mute_end_time_ms` | number   | `label.edit`: label mute end time in milliseconds (only when included by WhatsApp)            |
+| `payload.association_type` | string   | `label.association`: `"chat"` or `"message"`                                                  |
+| `payload.label_name`       | string   | `label.association`: name of the label in the store (omitted when the label is unknown)       |
+| `payload.label_color`      | number   | `label.association`: color index of the label in the store (omitted when unknown)             |
+| `payload.labeled`          | boolean  | `label.association`: whether the label was applied (`true`) or removed (`false`)              |
+| `payload.chat_id`          | string   | `label.association`: chat JID, resolved from a LID to the phone JID when possible             |
+| `payload.chat_lid`         | string   | `label.association`: original LID chat identifier when WhatsApp keyed the label by LID        |
+| `payload.message_id`       | string   | `label.association` with `association_type: "message"`: labeled message ID                    |
+| `payload.is_from_me`       | boolean  | `label.association` with `association_type: "message"`: whether the message was sent by you   |
 
 ## Group Events
 
