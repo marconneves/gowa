@@ -20,6 +20,7 @@ func TestBuildLabelAppStatePayload(t *testing.T) {
 		evt       *events.AppState
 		eventName string
 		payload   map[string]any
+		stored    *chatstorage.Label
 	}{
 		{
 			name: "label edit",
@@ -61,9 +62,10 @@ func TestBuildLabelAppStatePayload(t *testing.T) {
 			},
 			eventName: eventTypeLabelAssociation,
 			payload: map[string]any{
-				"label_id": "9",
-				"labeled":  true,
-				"chat_id":  "120363424051089958@g.us",
+				"label_id":         "9",
+				"labeled":          true,
+				"chat_id":          "120363424051089958@g.us",
+				"association_type": "chat",
 			},
 		},
 		{
@@ -78,10 +80,11 @@ func TestBuildLabelAppStatePayload(t *testing.T) {
 			},
 			eventName: eventTypeLabelAssociation,
 			payload: map[string]any{
-				"label_id": "9",
-				"labeled":  false,
-				"chat_id":  "223754944819424@lid",
-				"chat_lid": "223754944819424@lid",
+				"label_id":         "9",
+				"labeled":          false,
+				"chat_id":          "223754944819424@lid",
+				"chat_lid":         "223754944819424@lid",
+				"association_type": "chat",
 			},
 		},
 		{
@@ -96,9 +99,67 @@ func TestBuildLabelAppStatePayload(t *testing.T) {
 			},
 			eventName: eventTypeLabelAssociation,
 			payload: map[string]any{
+				"label_id":         "9",
+				"labeled":          true,
+				"chat_id":          "invalid-chat-id",
+				"association_type": "chat",
+			},
+		},
+		{
+			name: "label association with stored label name and color",
+			evt: &events.AppState{
+				Index: []string{"label_jid", "9", "120363424051089958@g.us"},
+				SyncActionValue: &waSyncAction.SyncActionValue{
+					LabelAssociationAction: &waSyncAction.LabelAssociationAction{Labeled: proto.Bool(true)},
+				},
+			},
+			stored:    &chatstorage.Label{LabelID: "9", Name: "Paid", Color: 4},
+			eventName: eventTypeLabelAssociation,
+			payload: map[string]any{
+				"label_id":         "9",
+				"labeled":          true,
+				"chat_id":          "120363424051089958@g.us",
+				"association_type": "chat",
+				"label_name":       "Paid",
+				"label_color":      int32(4),
+			},
+		},
+		{
+			name: "message label association",
+			evt: &events.AppState{
+				Index: []string{"label_message", "9", "628123456789@s.whatsapp.net", "3EB0ABCDEF", "1", "0"},
+				SyncActionValue: &waSyncAction.SyncActionValue{
+					LabelAssociationAction: &waSyncAction.LabelAssociationAction{Labeled: proto.Bool(true)},
+				},
+			},
+			stored:    &chatstorage.Label{LabelID: "9", Name: "Paid", Color: 4},
+			eventName: eventTypeLabelAssociation,
+			payload: map[string]any{
+				"label_id":         "9",
+				"labeled":          true,
+				"chat_id":          "628123456789@s.whatsapp.net",
+				"association_type": "message",
+				"message_id":       "3EB0ABCDEF",
+				"is_from_me":       true,
+				"label_name":       "Paid",
+				"label_color":      int32(4),
+			},
+		},
+		{
+			name: "deleted label reports the stored name",
+			evt: &events.AppState{
+				Index: []string{"label_edit", "9"},
+				SyncActionValue: &waSyncAction.SyncActionValue{
+					LabelEditAction: &waSyncAction.LabelEditAction{Deleted: proto.Bool(true)},
+				},
+			},
+			stored:    &chatstorage.Label{LabelID: "9", Name: "Paid", Color: 4},
+			eventName: eventTypeLabelEdit,
+			payload: map[string]any{
 				"label_id": "9",
-				"labeled":  true,
-				"chat_id":  "invalid-chat-id",
+				"deleted":  true,
+				"name":     "Paid",
+				"color":    int32(4),
 			},
 		},
 		{
@@ -168,7 +229,7 @@ func TestBuildLabelAppStatePayload(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			eventName, payload := buildLabelAppStatePayload(context.Background(), tt.evt, nil)
+			eventName, payload := buildLabelAppStatePayload(context.Background(), tt.evt, nil, tt.stored)
 			if eventName != tt.eventName {
 				t.Fatalf("expected event %q, got %q", tt.eventName, eventName)
 			}
@@ -183,6 +244,9 @@ func TestIsLabelAppState(t *testing.T) {
 	}
 	if !isLabelAppState(&events.AppState{Index: []string{"label_jid", "9", "120363424051089958@g.us"}}) {
 		t.Fatal("expected label_jid to be recognized")
+	}
+	if !isLabelAppState(&events.AppState{Index: []string{"label_message", "9", "628123456789@s.whatsapp.net", "3EB0", "0", "0"}}) {
+		t.Fatal("expected label_message to be recognized")
 	}
 	if isLabelAppState(&events.AppState{Index: []string{"mute", "120363424051089958@g.us"}}) {
 		t.Fatal("expected unrelated appstate to be ignored")

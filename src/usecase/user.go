@@ -403,12 +403,8 @@ func (service serviceUser) MySyncLabels(ctx context.Context) (response domainUse
 	utils.MustLogin(client)
 
 	deviceID := storageDeviceID(ctx)
-	startedAt := time.Now()
-	if err = whatsapp.FetchLabelAppState(ctx, client); err != nil {
+	if err = whatsapp.ResyncLabels(ctx, client, service.chatStorageRepo); err != nil {
 		return response, fmt.Errorf("failed to sync labels: %w", err)
-	}
-	if err = service.chatStorageRepo.DeleteLabelDataBefore(deviceID, startedAt); err != nil {
-		return response, err
 	}
 	return service.listLabels(ctx, deviceID, client.Store.LIDs)
 }

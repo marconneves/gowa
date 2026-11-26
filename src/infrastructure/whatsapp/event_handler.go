@@ -35,6 +35,10 @@ func handler(ctx context.Context, instance *DeviceInstance, rawEvt any) {
 		handleDeleteForMe(ctx, evt, chatStorageRepo, instance.JID(), client)
 	case *events.AppStateSyncComplete:
 		handleAppStateSyncComplete(ctx, client, evt)
+		if evt.Name == appstate.WAPatchRegular {
+			// The initial full sync after pairing stores no labels; rebuild them once.
+			maybeAutoSyncLabels(ctx, client, chatStorageRepo, 0)
+		}
 	case *events.PairSuccess:
 		instance.ClearPasskeyState()
 		handlePairSuccess(ctx, evt)
@@ -53,6 +57,7 @@ func handler(ctx context.Context, instance *DeviceInstance, rawEvt any) {
 	case *events.Connected:
 		handleConnectionEvents(ctx, client, instance)
 		newsletterLiveUpdates.renewDevice(instance.ID())
+		maybeAutoSyncLabels(ctx, client, chatStorageRepo, labelAutoSyncDelay)
 	case *events.PushNameSetting:
 		handleConnectionEvents(ctx, client, instance)
 	case *events.StreamReplaced:
@@ -390,14 +395,20 @@ func handleAppState(ctx context.Context, evt *events.AppState, chatStorageRepo d
 	log.Debugf("App state event: %+v / %+v", evt.Index, evt.SyncActionValue)
 
 	if isLabelAppState(evt) {
+		// Read the label before applying the event so a delete still reports its name.
+		stored := storedLabelForEvent(evt, chatStorageRepo, client)
 		if err := storeLabelAppState(evt, chatStorageRepo, client); err != nil {
 			labelStoreFailures.Add(1)
 			logrus.WithError(err).WithField("index", evt.Index[0]).Error("Failed to store label app state")
 		}
+		if isLabelResyncing(client) {
+			// A resync replays every label; it rewrites the store without webhooks.
+			return
+		}
 		go func(e *events.AppState, c *whatsmeow.Client) {
 			webhookCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			defer cancel()
-			if err := forwardLabelAppStateToWebhook(webhookCtx, e, deviceID, c); err != nil {
+			if err := forwardLabelAppStateToWebhook(webhookCtx, e, deviceID, c, stored); err != nil {
 				logrus.Errorf("Failed to forward label appstate event to webhook: %v", err)
 			}
 		}(evt, client)

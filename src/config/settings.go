@@ -58,6 +58,7 @@ var (
 
 	WhatsappAutoReplyMessage  string
 	WhatsappAutoMarkRead      = false // Auto-mark incoming messages as read
+	WhatsappLabelAutoSync     = true  // Rebuild a device's labels from app state once after pairing/first connection
 	WhatsappAutoDownloadMedia = true  // Auto-download media from incoming messages
 	WhatsappIgnoreStatusMedia = false // Ignore downloading status media
 	WhatsappWebhook           []string

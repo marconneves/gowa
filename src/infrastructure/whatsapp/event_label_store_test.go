@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/config"
 	domain "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/chatstorage"
@@ -132,4 +133,83 @@ func TestLabelResyncFailsWhenALabelWasNotStored(t *testing.T) {
 
 	fetchErr := errors.New("fetch failed")
 	require.ErrorIs(t, wa.FetchLabelAppStateForTest(func() error { return fetchErr }), fetchErr)
+}
+
+func labelMessage(labelID, chatJID, messageID string, labeled bool) *events.AppState {
+	return &events.AppState{
+		Index: []string{"label_message", labelID, chatJID, messageID, "0", "0"},
+		SyncActionValue: &waSyncAction.SyncActionValue{
+			LabelAssociationAction: &waSyncAction.LabelAssociationAction{Labeled: proto.Bool(labeled)},
+		},
+	}
+}
+
+func TestLabelMessageAppStateEventsAreStored(t *testing.T) {
+	wa.QuietLogForTest(t)
+	db, err := sql.Open(sqlite.DriverName, filepath.Join(t.TempDir(), "labels.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Close() })
+	repo := storage.NewStorageRepository(db)
+	require.NoError(t, repo.InitializeSchema())
+	wa.CaptureDeviceEventsForTest(t, repo, func(map[string]any, string, *domain.DeviceWebhookConfig) {})
+
+	account := types.NewADJID("628111111111", 0, 7)
+	inst := wa.NewDeviceInstance("slot-a", whatsmeow.NewClient(&store.Device{ID: &account}, nil), repo)
+	const deviceID = "628111111111@s.whatsapp.net"
+	dispatch := func(evt *events.AppState) { wa.HandleDeviceEventForTest(context.Background(), inst, evt) }
+
+	dispatch(labelEdit("5", &waSyncAction.LabelEditAction{Name: proto.String("Paid"), Color: proto.Int32(3)}))
+	dispatch(labelMessage("5", "628333333333:4@s.whatsapp.net", "3EB0AAA", true))
+	dispatch(labelMessage("5", "628333333333@s.whatsapp.net", "3EB0BBB", true))
+
+	associations, err := repo.ListLabelMessageAssociations(deviceID, "5", nil, "")
+	require.NoError(t, err)
+	require.Len(t, associations, 2)
+	require.Equal(t, "628333333333@s.whatsapp.net", associations[0].ChatJID, "the device part is dropped")
+	require.Equal(t, "3EB0AAA", associations[0].MessageID)
+
+	dispatch(labelMessage("5", "628333333333@s.whatsapp.net", "3EB0AAA", false))
+	associations, err = repo.ListLabelMessageAssociations(deviceID, "5", nil, "")
+	require.NoError(t, err)
+	require.Len(t, associations, 1)
+	require.Equal(t, "3EB0BBB", associations[0].MessageID)
+}
+
+// Label events reach the webhook with the stored label's name and color.
+func TestLabelAssociationWebhookCarriesLabelNameAndColor(t *testing.T) {
+	wa.QuietLogForTest(t)
+	db, err := sql.Open(sqlite.DriverName, filepath.Join(t.TempDir(), "labels.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Close() })
+	repo := storage.NewStorageRepository(db)
+	require.NoError(t, repo.InitializeSchema())
+
+	oldURLs, oldEvents := config.WhatsappWebhook, config.WhatsappWebhookEvents
+	config.WhatsappWebhook = []string{"https://hooks.example.com/labels"}
+	config.WhatsappWebhookEvents = nil
+	t.Cleanup(func() { config.WhatsappWebhook, config.WhatsappWebhookEvents = oldURLs, oldEvents })
+	received := make(chan map[string]any, 4)
+	wa.CaptureDeviceEventsForTest(t, repo, func(body map[string]any, _ string, _ *domain.DeviceWebhookConfig) {
+		received <- body
+	})
+
+	account := types.NewADJID("628111111111", 0, 7)
+	inst := wa.NewDeviceInstance("slot-a", whatsmeow.NewClient(&store.Device{ID: &account}, nil), repo)
+	require.NoError(t, repo.UpsertLabel(&domain.Label{DeviceID: "628111111111@s.whatsapp.net", LabelID: "5", Name: "Paid", Color: 3}))
+
+	wa.HandleDeviceEventForTest(context.Background(), inst, labelMessage("5", "628333333333@s.whatsapp.net", "3EB0AAA", true))
+
+	select {
+	case body := <-received:
+		require.Equal(t, "label.association", body["event"])
+		payload, ok := body["payload"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, "message", payload["association_type"])
+		require.Equal(t, "3EB0AAA", payload["message_id"])
+		require.Equal(t, "Paid", payload["label_name"])
+		require.Equal(t, int32(3), payload["label_color"])
+		require.Equal(t, "628333333333@s.whatsapp.net", payload["chat_id"])
+	case <-time.After(3 * time.Second):
+		t.Fatal("label.association was not forwarded")
+	}
 }
