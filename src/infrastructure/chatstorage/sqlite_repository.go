@@ -1747,6 +1747,16 @@ func (r *SQLiteRepository) TruncateAllChats() error {
 		return fmt.Errorf("failed to delete scheduled sends: %w", err)
 	}
 
+	_, err = tx.Exec("DELETE FROM label_messages")
+	if err != nil {
+		return fmt.Errorf("failed to delete label messages: %w", err)
+	}
+
+	_, err = tx.Exec("DELETE FROM label_sync_state")
+	if err != nil {
+		return fmt.Errorf("failed to delete label sync state: %w", err)
+	}
+
 	_, err = tx.Exec("DELETE FROM label_chats")
 	if err != nil {
 		return fmt.Errorf("failed to delete label chats: %w", err)
@@ -1806,6 +1816,14 @@ func (r *SQLiteRepository) DeleteDeviceData(deviceID string) error {
 
 	if _, err := tx.Exec(`DELETE FROM scheduled_sends WHERE device_id = ?`, deviceID); err != nil {
 		return fmt.Errorf("failed to delete device scheduled sends: %w", err)
+	}
+
+	if _, err := tx.Exec(`DELETE FROM label_messages WHERE device_id = ?`, deviceID); err != nil {
+		return fmt.Errorf("failed to delete device label messages: %w", err)
+	}
+
+	if _, err := tx.Exec(`DELETE FROM label_sync_state WHERE device_id = ?`, deviceID); err != nil {
+		return fmt.Errorf("failed to delete device label sync state: %w", err)
 	}
 
 	if _, err := tx.Exec(`DELETE FROM label_chats WHERE device_id = ?`, deviceID); err != nil {
@@ -3579,6 +3597,25 @@ func (r *SQLiteRepository) getMigrations() []string {
 			chat_jid VARCHAR(255) NOT NULL,
 			updated_at TIMESTAMP NOT NULL,
 			PRIMARY KEY (device_id, label_id, chat_jid)
+		)`,
+
+		// Migration 57: Messages carrying each label (label_message app state)
+		`CREATE TABLE IF NOT EXISTS label_messages (
+			device_id VARCHAR(255) NOT NULL,
+			label_id VARCHAR(255) NOT NULL,
+			chat_jid VARCHAR(255) NOT NULL,
+			message_id VARCHAR(255) NOT NULL,
+			updated_at TIMESTAMP NOT NULL,
+			PRIMARY KEY (device_id, label_id, chat_jid, message_id)
+		)`,
+
+		// Migration 58: Look up a chat's labels without scanning every label
+		`CREATE INDEX IF NOT EXISTS idx_label_chats_chat ON label_chats (device_id, chat_jid)`,
+
+		// Migration 59: When each device's labels were last rebuilt by a full fetch
+		`CREATE TABLE IF NOT EXISTS label_sync_state (
+			device_id VARCHAR(255) NOT NULL PRIMARY KEY,
+			synced_at TIMESTAMP NOT NULL
 		)`,
 	}
 }

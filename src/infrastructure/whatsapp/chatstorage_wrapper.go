@@ -290,6 +290,34 @@ func (r *deviceChatStorage) DeleteLabelDataBefore(deviceID string, before time.T
 	return r.base.DeleteLabelDataBefore(deviceID, before)
 }
 
+func (r *deviceChatStorage) GetLabel(deviceID, labelID string) (*domainChatStorage.Label, error) {
+	return r.base.GetLabel(deviceID, labelID)
+}
+
+func (r *deviceChatStorage) ListLabelAssociationsByChat(deviceID string, chatJIDs []string) ([]*domainChatStorage.LabelAssociation, error) {
+	return r.base.ListLabelAssociationsByChat(deviceID, chatJIDs)
+}
+
+func (r *deviceChatStorage) UpsertLabelMessageAssociation(association *domainChatStorage.LabelMessageAssociation) error {
+	return r.base.UpsertLabelMessageAssociation(association)
+}
+
+func (r *deviceChatStorage) DeleteLabelMessageAssociation(deviceID, labelID, chatJID, messageID string) error {
+	return r.base.DeleteLabelMessageAssociation(deviceID, labelID, chatJID, messageID)
+}
+
+func (r *deviceChatStorage) ListLabelMessageAssociations(deviceID, labelID string, chatJIDs []string, messageID string) ([]*domainChatStorage.LabelMessageAssociation, error) {
+	return r.base.ListLabelMessageAssociations(deviceID, labelID, chatJIDs, messageID)
+}
+
+func (r *deviceChatStorage) GetLabelSyncedAt(deviceID string) (time.Time, error) {
+	return r.base.GetLabelSyncedAt(deviceID)
+}
+
+func (r *deviceChatStorage) SetLabelSyncedAt(deviceID string, syncedAt time.Time) error {
+	return r.base.SetLabelSyncedAt(deviceID, syncedAt)
+}
+
 func (r *deviceChatStorage) GetLatestUnreadChatwootMessageLinkByChat(deviceID, waChatJID string) (*domainChatStorage.ChatwootMessageLink, error) {
 	targetDeviceID := deviceID
 	if targetDeviceID == "" {

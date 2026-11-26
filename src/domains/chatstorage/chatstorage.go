@@ -253,6 +253,16 @@ type Label struct {
 	UpdatedAt    time.Time `db:"updated_at"`
 }
 
+// LabelMessageAssociation links one message of a chat to a label. ChatJID is
+// the JID from the app state index, which may be a LID.
+type LabelMessageAssociation struct {
+	DeviceID  string    `db:"device_id"`
+	LabelID   string    `db:"label_id"`
+	ChatJID   string    `db:"chat_jid"`
+	MessageID string    `db:"message_id"`
+	UpdatedAt time.Time `db:"updated_at"`
+}
+
 // LabelAssociation links a chat to a label. ChatJID is the JID from the app
 // state index, which may be a LID.
 type LabelAssociation struct {

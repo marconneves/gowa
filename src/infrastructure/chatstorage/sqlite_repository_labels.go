@@ -1,6 +1,8 @@
 package chatstorage
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -43,6 +45,9 @@ func (r *SQLiteRepository) DeleteLabel(deviceID, labelID string) error {
 
 	if _, err := tx.Exec(`DELETE FROM label_chats WHERE device_id = ? AND label_id = ?`, deviceID, labelID); err != nil {
 		return fmt.Errorf("failed to delete label chats: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM label_messages WHERE device_id = ? AND label_id = ?`, deviceID, labelID); err != nil {
+		return fmt.Errorf("failed to delete label messages: %w", err)
 	}
 	if _, err := tx.Exec(`DELETE FROM labels WHERE device_id = ? AND label_id = ?`, deviceID, labelID); err != nil {
 		return fmt.Errorf("failed to delete label: %w", err)
@@ -146,8 +151,153 @@ func (r *SQLiteRepository) DeleteLabelDataBefore(deviceID string, before time.Ti
 	if _, err := tx.Exec(`DELETE FROM label_chats WHERE device_id = ? AND updated_at < ?`, deviceID, cutoff); err != nil {
 		return fmt.Errorf("failed to delete stale label chats: %w", err)
 	}
+	if _, err := tx.Exec(`DELETE FROM label_messages WHERE device_id = ? AND updated_at < ?`, deviceID, cutoff); err != nil {
+		return fmt.Errorf("failed to delete stale label messages: %w", err)
+	}
 	if _, err := tx.Exec(`DELETE FROM labels WHERE device_id = ? AND updated_at < ?`, deviceID, cutoff); err != nil {
 		return fmt.Errorf("failed to delete stale labels: %w", err)
 	}
 	return tx.Commit()
+}
+
+// GetLabel returns one stored label, or nil when the device has none with that ID.
+func (r *SQLiteRepository) GetLabel(deviceID, labelID string) (*domainChatStorage.Label, error) {
+	label := &domainChatStorage.Label{}
+	err := r.db.QueryRow(`
+		SELECT device_id, label_id, name, color, predefined_id, type,
+			order_index, is_active, is_immutable, updated_at
+		FROM labels
+		WHERE device_id = ? AND label_id = ?
+	`, deviceID, labelID).Scan(&label.DeviceID, &label.LabelID, &label.Name, &label.Color, &label.PredefinedID, &label.Type,
+		&label.OrderIndex, &label.IsActive, &label.IsImmutable, &label.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return label, nil
+}
+
+// placeholders returns "?, ?, ..." for n values.
+func placeholders(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
+}
+
+// ListLabelAssociationsByChat returns the associations of stored labels with
+// any of the given chat JIDs, ordered by label and chat.
+func (r *SQLiteRepository) ListLabelAssociationsByChat(deviceID string, chatJIDs []string) ([]*domainChatStorage.LabelAssociation, error) {
+	if len(chatJIDs) == 0 {
+		return nil, nil
+	}
+	args := []any{deviceID}
+	for _, jid := range chatJIDs {
+		args = append(args, jid)
+	}
+	rows, err := r.db.Query(`
+		SELECT lc.device_id, lc.label_id, lc.chat_jid, lc.updated_at
+		FROM label_chats lc
+		JOIN labels l ON l.device_id = lc.device_id AND l.label_id = lc.label_id
+		WHERE lc.device_id = ? AND lc.chat_jid IN (`+placeholders(len(chatJIDs))+`)
+		ORDER BY l.order_index, lc.label_id, lc.chat_jid`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var associations []*domainChatStorage.LabelAssociation
+	for rows.Next() {
+		association := &domainChatStorage.LabelAssociation{}
+		if err := rows.Scan(&association.DeviceID, &association.LabelID, &association.ChatJID, &association.UpdatedAt); err != nil {
+			return nil, err
+		}
+		associations = append(associations, association)
+	}
+	return associations, rows.Err()
+}
+
+// UpsertLabelMessageAssociation records that a message carries a label.
+func (r *SQLiteRepository) UpsertLabelMessageAssociation(association *domainChatStorage.LabelMessageAssociation) error {
+	if association == nil || strings.TrimSpace(association.DeviceID) == "" || strings.TrimSpace(association.LabelID) == "" ||
+		strings.TrimSpace(association.ChatJID) == "" || strings.TrimSpace(association.MessageID) == "" {
+		return fmt.Errorf("label message association requires device_id, label_id, chat_jid, and message_id")
+	}
+	_, err := r.db.Exec(`
+		INSERT INTO label_messages (device_id, label_id, chat_jid, message_id, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(device_id, label_id, chat_jid, message_id) DO UPDATE SET updated_at = excluded.updated_at
+	`, association.DeviceID, association.LabelID, association.ChatJID, association.MessageID, time.Now().UTC())
+	return err
+}
+
+// DeleteLabelMessageAssociation removes a label from a message.
+func (r *SQLiteRepository) DeleteLabelMessageAssociation(deviceID, labelID, chatJID, messageID string) error {
+	_, err := r.db.Exec(`DELETE FROM label_messages WHERE device_id = ? AND label_id = ? AND chat_jid = ? AND message_id = ?`,
+		deviceID, labelID, chatJID, messageID)
+	return err
+}
+
+// ListLabelMessageAssociations returns the message labels of stored labels.
+// Empty filters match every value.
+func (r *SQLiteRepository) ListLabelMessageAssociations(deviceID, labelID string, chatJIDs []string, messageID string) ([]*domainChatStorage.LabelMessageAssociation, error) {
+	query := `
+		SELECT lm.device_id, lm.label_id, lm.chat_jid, lm.message_id, lm.updated_at
+		FROM label_messages lm
+		JOIN labels l ON l.device_id = lm.device_id AND l.label_id = lm.label_id
+		WHERE lm.device_id = ?`
+	args := []any{deviceID}
+	if labelID != "" {
+		query += ` AND lm.label_id = ?`
+		args = append(args, labelID)
+	}
+	if len(chatJIDs) > 0 {
+		query += ` AND lm.chat_jid IN (` + placeholders(len(chatJIDs)) + `)`
+		for _, jid := range chatJIDs {
+			args = append(args, jid)
+		}
+	}
+	if messageID != "" {
+		query += ` AND lm.message_id = ?`
+		args = append(args, messageID)
+	}
+	query += ` ORDER BY lm.label_id, lm.chat_jid, lm.message_id`
+
+	rows, err := r.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var associations []*domainChatStorage.LabelMessageAssociation
+	for rows.Next() {
+		association := &domainChatStorage.LabelMessageAssociation{}
+		if err := rows.Scan(&association.DeviceID, &association.LabelID, &association.ChatJID, &association.MessageID, &association.UpdatedAt); err != nil {
+			return nil, err
+		}
+		associations = append(associations, association)
+	}
+	return associations, rows.Err()
+}
+
+// GetLabelSyncedAt returns when the device's labels were last rebuilt by a
+// full fetch, or the zero time when they never were.
+func (r *SQLiteRepository) GetLabelSyncedAt(deviceID string) (time.Time, error) {
+	var syncedAt time.Time
+	err := r.db.QueryRow(`SELECT synced_at FROM label_sync_state WHERE device_id = ?`, deviceID).Scan(&syncedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return syncedAt, err
+}
+
+// SetLabelSyncedAt records a completed full label fetch for the device.
+func (r *SQLiteRepository) SetLabelSyncedAt(deviceID string, syncedAt time.Time) error {
+	if strings.TrimSpace(deviceID) == "" {
+		return fmt.Errorf("device id is required")
+	}
+	_, err := r.db.Exec(`
+		INSERT INTO label_sync_state (device_id, synced_at) VALUES (?, ?)
+		ON CONFLICT(device_id) DO UPDATE SET synced_at = excluded.synced_at
+	`, deviceID, syncedAt.UTC())
+	return err
 }

@@ -168,6 +168,21 @@ type IChatStorageRepository interface {
 	// DeleteLabelDataBefore removes the device's labels and associations last
 	// written before the given time, after a full resync rewrote the live ones.
 	DeleteLabelDataBefore(deviceID string, before time.Time) error
+	// GetLabel returns one stored label, or nil when the device has none with that ID.
+	GetLabel(deviceID, labelID string) (*Label, error)
+	// ListLabelAssociationsByChat returns the device's stored-label
+	// associations of any of the given chat JIDs (a chat may be stored under
+	// its phone JID and its LID).
+	ListLabelAssociationsByChat(deviceID string, chatJIDs []string) ([]*LabelAssociation, error)
+	UpsertLabelMessageAssociation(association *LabelMessageAssociation) error
+	DeleteLabelMessageAssociation(deviceID, labelID, chatJID, messageID string) error
+	// ListLabelMessageAssociations returns the device's message labels whose
+	// label is stored. Empty labelID, chatJIDs or messageID mean "any".
+	ListLabelMessageAssociations(deviceID, labelID string, chatJIDs []string, messageID string) ([]*LabelMessageAssociation, error)
+	// GetLabelSyncedAt returns when the device's labels were last rebuilt from a
+	// full app state fetch, or the zero time when they never were.
+	GetLabelSyncedAt(deviceID string) (time.Time, error)
+	SetLabelSyncedAt(deviceID string, syncedAt time.Time) error
 
 	// Statistics
 	GetChatMessageCount(chatJID string) (int64, error)
