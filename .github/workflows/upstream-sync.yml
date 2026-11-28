@@ -1,0 +1,90 @@
+name: Upstream Sync
+
+# Keeps upstream-main an exact mirror of aldinokemal/go-whatsapp-web-multidevice
+# main and opens (or refreshes) a PR upstream-main -> main when main is behind.
+# Never merges. See CONTRIBUTING-FORK.md.
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_URL: https://github.com/aldinokemal/go-whatsapp-web-multidevice.git
+  MIRROR: upstream-main
+
+jobs:
+  sync:
+    if: github.repository == 'marconneves/gowa'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Fast-forward the mirror branch
+        id: mirror
+        run: |
+          set -euo pipefail
+          git fetch --no-tags "$UPSTREAM_URL" main
+          upstream_sha=$(git rev-parse FETCH_HEAD)
+          echo "sha=$upstream_sha" >> "$GITHUB_OUTPUT"
+          echo "short=$(git rev-parse --short FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+
+          if git ls-remote --exit-code --heads origin "$MIRROR" >/dev/null; then
+            git fetch --no-tags origin "$MIRROR"
+            mirror_sha=$(git rev-parse FETCH_HEAD)
+            if [ "$mirror_sha" = "$upstream_sha" ]; then
+              echo "Mirror already at $upstream_sha"
+            elif git merge-base --is-ancestor "$mirror_sha" "$upstream_sha"; then
+              git push origin "$upstream_sha:refs/heads/$MIRROR"
+            else
+              echo "::error::$MIRROR ($mirror_sha) is not an ancestor of upstream main ($upstream_sha). It is a mirror: nobody commits to it. Upstream may have force-pushed; reset it by hand."
+              exit 1
+            fi
+          else
+            git push origin "$upstream_sha:refs/heads/$MIRROR"
+          fi
+          # GITHUB_TOKEN cannot push commits that change .github/workflows; such
+          # a push fails above ("refusing to allow a GitHub App to create or
+          # update workflow"). Mirror by hand then (see CONTRIBUTING-FORK.md).
+
+          behind=$(git rev-list --count "origin/main..$upstream_sha")
+          echo "behind=$behind" >> "$GITHUB_OUTPUT"
+          echo "main is $behind commit(s) behind upstream" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open or refresh the sync PR
+        if: steps.mirror.outputs.behind != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.mirror.outputs.short }}
+          BEHIND: ${{ steps.mirror.outputs.behind }}
+        run: |
+          set -euo pipefail
+          title="Sync upstream $SHA"
+          body=$(cat <<EOF
+          Automatic sync of \`$MIRROR\` (mirror of aldinokemal/go-whatsapp-web-multidevice \`main\`, now at \`$SHA\`) into our \`main\`: $BEHIND commit(s).
+
+          - Review conflicts and run the tests before merging. Merge with **Create a merge commit** so \`$MIRROR\` stays a clean mirror.
+          - Watch \`getMigrations()\`: upstream migrations must come before ours (see CONTRIBUTING-FORK.md).
+          - PRs opened by GITHUB_TOKEN do not trigger other workflows; run the checks locally or re-run them from the Actions tab.
+
+          This PR is never merged automatically.
+          EOF
+          )
+          number=$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --head "$MIRROR" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+            echo "Updated PR #$number" >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$MIRROR" --title "$title" --body "$body"
+            echo "Opened sync PR" >> "$GITHUB_STEP_SUMMARY"
+          fi

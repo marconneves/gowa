@@ -8,6 +8,18 @@
 
 </div>
 
+> [!NOTE]
+> **Fork LTV Max** — this is [marconneves/gowa](https://github.com/marconneves/gowa), a fork of
+> [aldinokemal/go-whatsapp-web-multidevice](https://github.com/aldinokemal/go-whatsapp-web-multidevice). It adds
+> WhatsApp Business labels (REST, MCP `whatsapp_label`, `label.*` webhooks with name and color), keeps the media type
+> of received audio/video/PDF on `/statics`, and publishes its own image:
+> `docker pull ghcr.io/marconneves/gowa:v9.11.0-cg.1` (tags `<upstream version>-cg.<n>`, amd64 + arm64).
+> **Do not run an upstream image newer than v9.7.0 on a database migrated by the fork**: chat-storage migrations are
+> positional and upstream's new ones would be skipped (rolling back to v9.7.0 is safe).
+>
+> Docs: <https://marconneves.github.io/gowa/> · How the fork tracks upstream and where tasks start:
+> [CONTRIBUTING-FORK.md](./CONTRIBUTING-FORK.md)
+
 [![GitHub Sponsors](https://img.shields.io/badge/Sponsor-on%20GitHub-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/aldinokemal)
 [![Greptile: The War on Bugs](https://www.greptile.com/badge.svg)](https://www.greptile.com/?utm_source=oss_badge&utm_medium=readme&utm_campaign=greptile_for_open_source)
 

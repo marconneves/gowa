@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GOWA Guide</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./">GOWA <span>· LTV Max fork</span></a>
+    <nav id="nav">
+      <a href="./">Overview</a>
+      <a href="reference.html">API reference</a>
+      <a href="guide.html?doc=labels" data-doc="labels">Labels</a>
+      <a href="guide.html?doc=webhook-payload" data-doc="webhook-payload">Webhooks</a>
+      <a href="guide.html?doc=chatwoot" data-doc="chatwoot">Chatwoot</a>
+      <a href="guide.html?doc=mcp-oauth" data-doc="mcp-oauth">MCP OAuth</a>
+      <a href="https://github.com/marconneves/gowa">GitHub</a>
+    </nav>
+  </header>
+  <main class="page">
+    <article id="content" class="markdown"><p class="loading">Loading…</p></article>
+    <footer>Rendered from <a id="source" href="https://github.com/marconneves/gowa/tree/main/docs">docs/</a> on the fork's <code>main</code>.</footer>
+  </main>
+
+  <!-- Pinned versions with Subresource Integrity; bump each version and hash together. -->
+  <script src="https://cdn.jsdelivr.net/npm/marked@18.2.0/lib/marked.umd.js"
+          integrity="sha384-DDYDxilZ1LlqPSbaRHlrwh12h+3fUewuQj7HjscrZIWt5bGyQ+n0DHtIoZE3i3zU"
+          crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.4.17/dist/purify.min.js"
+          integrity="sha384-P0JNneQf81HOl9VwNXK76cQ9VMD6Nfsnepxb0cCOg8+UzEdzgPHAPV4wVQrvYQSx"
+          crossorigin="anonymous"></script>
+  <script>
+    // Only the guides that build.sh copies; anything else is refused.
+    const GUIDES = {
+      'labels': 'Labels',
+      'webhook-payload': 'Webhook payloads',
+      'chatwoot': 'Chatwoot',
+      'interactive-messages': 'Interactive messages',
+      'mcp-oauth': 'MCP OAuth',
+      'media-storage': 'Media storage',
+      'neon': 'Neon',
+    };
+    const REPO = 'https://github.com/marconneves/gowa/blob/main/';
+    const content = document.getElementById('content');
+
+    function slug(text) {
+      return text.toLowerCase().trim().replace(/[^\w\s-]/g, '').replace(/\s+/g, '-');
+    }
+
+    // Links between guides stay on the site; other relative links point at the repository.
+    function rewriteLinks(root) {
+      for (const a of root.querySelectorAll('a[href]')) {
+        const href = a.getAttribute('href');
+        if (/^(https?:|mailto:|tel:|#)/.test(href)) continue;
+        const match = href.match(/^(?:\.\/)?([\w-]+)\.md(#.*)?$/);
+        if (match && GUIDES[match[1]]) {
+          a.setAttribute('href', 'guide.html?doc=' + match[1] + (match[2] || ''));
+        } else {
+          a.setAttribute('href', new URL(href, REPO + 'docs/').href);
+        }
+      }
+    }
+
+    async function render() {
+      const doc = new URLSearchParams(location.search).get('doc') || 'labels';
+      if (!Object.prototype.hasOwnProperty.call(GUIDES, doc)) {
+        content.innerHTML = '<h1>Guide not found</h1><p><a href="./">Back to the overview</a></p>';
+        return;
+      }
+      document.title = GUIDES[doc] + ' · GOWA';
+      document.getElementById('source').href = REPO + 'docs/' + doc + '.md';
+      for (const a of document.querySelectorAll('#nav a[data-doc]')) {
+        if (a.dataset.doc === doc) a.setAttribute('aria-current', 'page');
+      }
+      const response = await fetch('guides/' + doc + '.md');
+      if (!response.ok) {
+        content.innerHTML = '<p>Could not load this guide (' + response.status + ').</p>';
+        return;
+      }
+      const html = marked.parse(await response.text(), { gfm: true });
+      content.innerHTML = DOMPurify.sanitize(html);
+      for (const h of content.querySelectorAll('h1, h2, h3, h4')) {
+        if (!h.id) h.id = slug(h.textContent);
+      }
+      rewriteLinks(content);
+      if (location.hash) {
+        const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+        if (target) target.scrollIntoView();
+      }
+    }
+
+    render().catch((err) => {
+      content.textContent = 'Could not render this guide: ' + err.message;
+    });
+  </script>
+</body>
+</html>
