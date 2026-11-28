@@ -1,0 +1,19 @@
+---
+title: "Sending Limits"
+description: "GOWA does not rate-limit requests. What limits do exist, how WhatsApp restricts senders, and how to pace your traffic."
+---
+
+GOWA sends what you ask, as fast as you ask. WhatsApp, however, watches the account:
+
+- Unsolicited or bulk messages, many blocks or reports lead to temporary bans (`device.temporary_ban`) or a permanent
+  ban. A new number is more sensitive.
+- "Reach-out" limits for messaging new contacts return error 463 and a `device.reachout_timelock` event.
+
+## Pacing
+
+- Message people who expect you; let them write first when possible.
+- Spread sends: add random delays, cap messages per minute per device, avoid identical texts at scale.
+- Warm up new numbers gradually.
+- Space out bulk app state changes too (archiving, pinning, **relabeling** thousands of chats).
+
+Size limits for media are covered in [Media handling](/examples/media-handling).

@@ -1,0 +1,72 @@
+---
+title: "Installation"
+description: "Install GOWA with Docker, Docker Compose, a release binary or from source, and run it behind a reverse proxy."
+---
+
+## Docker
+
+The fork publishes multi-arch images (amd64 and arm64) to the GitHub Container Registry:
+
+| Image | Use |
+|---|---|
+| `ghcr.io/marconneves/gowa:<version>-cg.<n>` | Pinned fork release, e.g. `v9.11.0-cg.1`. **Use this in production.** |
+| `ghcr.io/marconneves/gowa:latest` | Latest fork release |
+
+```bash
+docker run -d --name gowa --restart unless-stopped -p 3000:3000 \
+  -e APP_BASIC_AUTH=admin:change-me \
+  -v gowa-storages:/app/storages -v gowa-statics:/app/statics \
+  ghcr.io/marconneves/gowa:v9.11.0-cg.1 rest
+```
+
+`/app/storages` holds the WhatsApp sessions and the chat database; `/app/statics` holds QR codes and media. Both
+must be persistent volumes. The entrypoint fixes their ownership and then runs as the unprivileged `gowauser`.
+
+<Warning>
+After a database has been migrated by a fork image, do not switch it to a **newer upstream** image: the schema is
+versioned by position and upstream migrations with the same numbers would be skipped. Rolling back to upstream
+`v9.7.0` works. See [Fork differences](/fork-differences).
+</Warning>
+
+## Docker Compose
+
+```yaml
+services:
+  gowa:
+    image: ghcr.io/marconneves/gowa:v9.11.0-cg.1
+    command: ["rest"]
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      APP_BASIC_AUTH: ${APP_BASIC_AUTH:?set APP_BASIC_AUTH}
+      APP_OS: "MyApp"
+    volumes:
+      - storages:/app/storages
+      - statics:/app/statics
+volumes:
+  storages:
+  statics:
+```
+
+## From source
+
+Requires Go (version in `src/go.mod`), a C toolchain for the default CGO SQLite driver, and `ffmpeg`/`libwebp`
+for media conversion.
+
+```bash
+git clone https://github.com/marconneves/gowa.git
+cd gowa/src
+go build -o whatsapp .
+./whatsapp rest
+```
+
+`go build -tags purego` builds with the pure-Go SQLite driver (no CGO).
+
+## Behind a reverse proxy
+
+- Keep Basic Auth on GOWA, or terminate auth at the proxy and set `APP_ALLOW_UNAUTHENTICATED=true` only if the
+  proxy guarantees it.
+- Forward the original host (`proxy_set_header Host $host`) or set `APP_TRUSTED_PROXIES` so browser origin checks work.
+- For a sub-path, set `APP_BASE_PATH=/gowa`; every route, `/statics` and `/mcp` move under it.
+- Allow WebSocket upgrades for `/ws` if you use the dashboard.

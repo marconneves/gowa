@@ -1,0 +1,31 @@
+---
+title: "Chatwoot Integration"
+description: "Mirror WhatsApp conversations into a Chatwoot inbox and let agents reply from Chatwoot."
+---
+
+GOWA can forward WhatsApp messages to a Chatwoot **API inbox** and send agent replies back to WhatsApp.
+
+## Minimal setup
+
+```bash
+CHATWOOT_ENABLED=true
+CHATWOOT_URL=https://app.chatwoot.com
+CHATWOOT_API_TOKEN=<agent or bot token>
+CHATWOOT_ACCOUNT_ID=12345
+CHATWOOT_INBOX_ID=67890
+CHATWOOT_WEBHOOK_SECRET=<the API channel's webhook secret>
+```
+
+In Chatwoot set the inbox webhook URL to `https://<gowa>/chatwoot/webhook`. GOWA verifies Chatwoot's
+`X-Chatwoot-Signature`; an empty secret rejects calls unless `CHATWOOT_WEBHOOK_ALLOW_UNSIGNED=true`.
+
+## Multi-device
+
+Each device can have its own Chatwoot config (account, inbox, token) through the authenticated Chatwoot config routes,
+with `CHATWOOT_ALLOWED_HOSTS` as an SSRF guard. Replies are routed back to the device that owns the conversation.
+
+## Features
+
+History import (`CHATWOOT_IMPORT_MESSAGES`), edits and deletes mirrored as notes, read sync, agent signatures,
+quoted replies, and revoke-on-delete. The complete guide, with every option and the routing modes, is
+[chatwoot.md](https://github.com/marconneves/gowa/blob/main/docs/chatwoot.md).

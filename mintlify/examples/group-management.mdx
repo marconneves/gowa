@@ -1,0 +1,20 @@
+---
+title: "Group Management"
+description: "Create groups, manage participants and admins, handle join requests, change settings and send to groups."
+---
+
+| Task | Route |
+|---|---|
+| Create | `POST /group` `{"title":"Team","participants":["5511…"]}` |
+| Info / participants | `GET /group/info?group_id=…`, `GET /group/participants?group_id=…`, `GET /group/participants/export` (CSV) |
+| Add / remove / promote / demote | `POST /group/participants`, `…/remove`, `…/promote`, `…/demote` `{"group_id":"…@g.us","participants":[…]}` |
+| Join requests | `GET /group/participant-requests`, `POST …/approve`, `POST …/reject` |
+| Settings | `POST /group/name`, `/topic`, `/photo`, `/locked`, `/announce` |
+| Invite link | `GET /group/invite-link?group_id=…` (`reset=true` revokes) |
+| Join / leave | `POST /group/join-with-link`, `GET /group/info-from-link`, `POST /group/leave` |
+| My groups | `GET /user/my/groups` |
+
+Send to a group by using its JID (`1203630…@g.us`) as `phone` in any `/send/*` route. `@everyone` mentions all
+participants.
+
+Events: `group.participants`, `group.info`, `group.joined` ([Webhooks](/concepts/webhooks)).

@@ -1,0 +1,25 @@
+---
+title: "Production Best Practices"
+description: "Run GOWA safely in production: security, storage, backups, reverse proxy, monitoring and sending hygiene."
+---
+
+## Security
+- Always set `APP_BASIC_AUTH` with strong, unique credentials; keep GOWA off the public internet when you can.
+- Set a stable `WHATSAPP_WEBHOOK_SECRET` (or per-device secrets) and verify `X-Hub-Signature-256`.
+- Use HTTPS webhook URLs; leave `WHATSAPP_WEBHOOK_INSECURE_SKIP_VERIFY=false`.
+
+## Storage and backups
+- Persist `/app/storages` and `/app/statics`. Back up `storages/` regularly; losing it unlinks every device.
+- Clean old media ([media-storage.md](https://github.com/marconneves/gowa/blob/main/docs/media-storage.md)).
+- For many devices consider PostgreSQL for `DB_URI`.
+
+## Versions
+- Pin the image (`ghcr.io/marconneves/gowa:v9.11.0-cg.1`), test upgrades on one server first.
+- Never move a fork-migrated database to a newer upstream image ([Fork differences](/fork-differences)).
+
+## Monitoring
+- `GET /health` for liveness, `GET /app/metrics` for process/storage metrics, `GET /devices/{id}/status` per device.
+- Alert on `device.logged_out`, `device.temporary_ban` and `device.reachout_timelock` webhooks.
+
+## Sending hygiene
+See [Sending limits](/advanced/rate-limiting).

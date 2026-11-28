@@ -1,0 +1,18 @@
+---
+title: "WhatsApp channels"
+description: "Find, follow, and read newsletters, download channel media, and receive live engagement updates."
+---
+
+| Task | Route |
+|---|---|
+| Browse / search the directory | `GET /newsletter/directory` |
+| Channel metadata (by JID or invite) | `GET /newsletter/info` |
+| Follow / unfollow | `POST /newsletter/follow`, `POST /newsletter/unfollow` |
+| Followed channels | `GET /user/my/newsletters` |
+| Latest messages | `GET /newsletter/messages` |
+| Updated counters | `GET /newsletter/message-updates` |
+| Download media | `GET /newsletter/messages/{server_id}/download` |
+| Live counters | `POST`/`GET`/`DELETE /newsletter/live-updates` |
+
+Live-update subscriptions are kept in memory and must be renewed after a restart. Counter changes arrive as
+`newsletter.message` webhooks; follow/unfollow/mute as `newsletter.joined`, `newsletter.left`, `newsletter.mute`.

@@ -1,0 +1,36 @@
+---
+title: "Media Handling"
+description: "Upload and send media, understand size limits and conversions, and download media from incoming messages."
+---
+
+## Limits
+
+`GET /app/info` returns the active limits (`max_image_size`, `max_video_size`, `max_file_size`). Defaults: 20 MB
+image, 100 MB video, 50 MB file. URLs passed as `*_url` are fetched directly and private addresses are refused.
+
+## Conversions
+
+- Images can be compressed (`compress=true`) and sent in HD (`hd=true`).
+- Stickers are converted to 512×512 WebP; animated WebP must already be 512×512, < 500 KB, ≤ 10 s.
+- Audio with `ptt=true` is sent as a voice note (converted to Opus when needed).
+
+## Incoming media
+
+With `WHATSAPP_AUTO_DOWNLOAD_MEDIA=true` (default) incoming media is saved to `statics/media/` and the webhook carries
+the path. Otherwise download on demand:
+
+```bash
+curl -u admin:pass -H 'X-Device-Id: sales' \
+  'http://localhost:3000/message/3EB0.../download?phone=5511988887777@s.whatsapp.net' -o file
+```
+
+Expired media is re-requested from the phone automatically.
+
+## Serving stored files
+
+`/statics/…` requires Basic Auth. Images on the QR/media paths are served inline; other files are attachments with
+`nosniff`. **Fork:** audio, video and PDF keep their real `Content-Type` (`audio/ogg`, `video/mp4`, `application/pdf`)
+instead of `application/octet-stream` — see [Fork differences](/fork-differences).
+
+Retention and cleanup commands are in
+[media-storage.md](https://github.com/marconneves/gowa/blob/main/docs/media-storage.md).

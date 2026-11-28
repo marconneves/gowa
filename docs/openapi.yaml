@@ -1333,7 +1333,7 @@ paths:
     get:
       operationId: userMyLabels
       tags:
-        - user
+        - label
       summary: Get list of labels and chat lists
       description: |
         Lists the labels of the device: WhatsApp Business labels and the chat lists of
@@ -1406,7 +1406,7 @@ paths:
     post:
       operationId: userMySyncLabels
       tags:
-        - user
+        - label
       summary: Rebuild the stored labels from WhatsApp
       description: |
         Fetches the `regular` app state collection, which carries labels, again from
@@ -1437,7 +1437,7 @@ paths:
     get:
       operationId: userMyLabelChats
       tags:
-        - user
+        - label
       summary: Get the chats of a label
       description: |
         Lists the chats that carry the label, sorted by `jid`. A chat stored under its

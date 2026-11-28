@@ -1,0 +1,44 @@
+---
+title: "MCP Server"
+description: "Let AI agents use WhatsApp through GOWA's built-in Model Context Protocol endpoint at /mcp."
+---
+
+The REST server also serves MCP (streamable HTTP) at `/mcp` (`<APP_BASE_PATH>/mcp` with a base path) while
+`MCP_ENABLED=true` (default). It shares the same devices and sessions as REST.
+
+## Connect a client
+
+```json
+{
+  "mcpServers": {
+    "whatsapp": {
+      "type": "http",
+      "url": "https://gowa.example.com/mcp",
+      "headers": {
+        "Authorization": "Basic <base64 user:pass>",
+        "X-Device-Id": "sales"
+      }
+    }
+  }
+}
+```
+
+`X-Device-Id` picks the device for every call on the connection; any call can override it with a `device_id`
+argument. Clients that cannot send a Basic Auth header can use OAuth 2.1
+([mcp-oauth.md](https://github.com/marconneves/gowa/blob/main/docs/mcp-oauth.md)).
+
+## Tools
+
+Consolidated tools; the agent picks the operation with `type` or `action`:
+
+| Tool | Actions |
+|---|---|
+| `whatsapp_send` | text, image, video, audio, document, sticker, location, contact, poll, link, forward, interactive, chat_presence, presence (+ scheduling fields) |
+| `whatsapp_schedule` | list, get, pause, resume, cancel |
+| `whatsapp_message` | react, edit, revoke, delete, mark_read, mark_played, star, unstar, download_media |
+| `whatsapp_chat` | list_chats, list_contacts, get_messages, archive, pin, set_disappearing, request_history |
+| `whatsapp_group` | create, join_with_link, info_from_link, leave, info, participants, add/remove/promote/demote, invite_link, set_name, set_topic, set_settings, set_photo, remove_photo, join_requests, manage_join_requests |
+| `whatsapp_app` | status, login_qr, login_code, logout, reconnect |
+| `whatsapp_newsletter` | follow, unfollow, info, directory, messages, message_updates, live_updates_* |
+| `whatsapp_user` | info, check, business_profile, avatar, subscribe_presence, set_push_name, my_privacy, my_groups, my_newsletters, my_contacts_detailed |
+| `whatsapp_label` | **Fork.** list, sync, create, update, delete, label_chat, unlabel_chat, chat_labels, label_chats, label_message, unlabel_message, message_labels, label_messages |

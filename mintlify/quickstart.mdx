@@ -1,0 +1,56 @@
+---
+title: "Quickstart"
+description: "Run GOWA, pair a WhatsApp account and send your first message in a few minutes."
+---
+
+<Steps>
+  <Step title="Run the container">
+    ```bash
+    docker volume create gowa-storages
+    docker volume create gowa-statics
+    docker run -d --name gowa -p 3000:3000 \
+      -e APP_BASIC_AUTH=admin:change-me \
+      -v gowa-storages:/app/storages \
+      -v gowa-statics:/app/statics \
+      ghcr.io/marconneves/gowa:latest rest
+    ```
+    Check it is up:
+    ```bash
+    curl http://localhost:3000/health   # OK
+    ```
+  </Step>
+  <Step title="Create a device">
+    Each WhatsApp account is a *device* slot on the server.
+    ```bash
+    curl -u admin:change-me -X POST http://localhost:3000/devices \
+      -H 'Content-Type: application/json' -d '{"device_id":"sales"}'
+    ```
+  </Step>
+  <Step title="Pair the phone">
+    Get a QR code and scan it in WhatsApp → **Linked devices** → **Link a device**:
+    ```bash
+    curl -u admin:change-me http://localhost:3000/devices/sales/login
+    ```
+    The response has a `qr_link` (a PNG under `/statics/qrcode/`). Or pair with a code:
+    ```bash
+    curl -u admin:change-me -X POST "http://localhost:3000/devices/sales/login/code?phone=5511999999999"
+    ```
+  </Step>
+  <Step title="Send a message">
+    ```bash
+    curl -u admin:change-me -X POST http://localhost:3000/send/message \
+      -H 'X-Device-Id: sales' -H 'Content-Type: application/json' \
+      -d '{"phone":"5511988887777","message":"Hello from GOWA"}'
+    ```
+  </Step>
+  <Step title="Receive events">
+    Point the device's webhook at your app:
+    ```bash
+    curl -u admin:change-me -X PATCH http://localhost:3000/devices/sales/webhook \
+      -H 'Content-Type: application/json' \
+      -d '{"webhook_url":"https://example.com/gowa","webhook_secret":"<openssl rand -hex 32>","webhook_events":"message,message.ack"}'
+    ```
+  </Step>
+</Steps>
+
+Next: [Authentication](/authentication), [Multi-device](/concepts/multidevice) and [Webhooks](/concepts/webhooks).

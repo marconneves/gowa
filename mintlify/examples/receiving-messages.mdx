@@ -1,0 +1,34 @@
+---
+title: "Receiving messages"
+description: "Handle incoming messages with webhooks, or read stored chats and messages from GOWA's chat storage."
+---
+
+## With webhooks
+
+Configure a webhook ([Webhooks](/concepts/webhooks)) and handle `message` events:
+
+```javascript
+app.post("/gowa", express.raw({ type: "application/json" }), (req, res) => {
+  // verify X-Hub-Signature-256 first
+  const { event, device_id, payload } = JSON.parse(req.body);
+  if (event === "message" && !payload.is_from_me) {
+    console.log(device_id, payload.from, payload.body ?? payload.image ?? payload.audio);
+  }
+  res.sendStatus(200);
+});
+```
+
+Media fields (`image`, `video`, `audio`, `document`, `sticker`) hold a path under `statics/media/…` when
+`WHATSAPP_AUTO_DOWNLOAD_MEDIA=true`; download it from `GET /statics/media/…` with Basic Auth.
+`message.ack` events report delivery/read/played receipts for the `ids` you sent.
+
+## From chat storage
+
+GOWA stores chats and messages per device:
+
+```bash
+curl -u admin:pass -H 'X-Device-Id: sales' 'http://localhost:3000/chats?limit=20'
+curl -u admin:pass -H 'X-Device-Id: sales' 'http://localhost:3000/chat/5511988887777@s.whatsapp.net/messages?limit=50'
+```
+
+`POST /chat/{chat_jid}/history` asks the phone for older messages of a chat.

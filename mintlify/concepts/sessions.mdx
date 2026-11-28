@@ -1,0 +1,30 @@
+---
+title: "Sessions & Connection Lifecycle"
+description: "How GOWA stores WhatsApp sessions, reconnects after restarts, and what logout and removal do."
+---
+
+## Where sessions live
+
+- **WhatsApp session and keys**: `DB_URI` (default `storages/whatsapp.db`, or PostgreSQL). Losing it unlinks every
+  device.
+- **Chat storage**: `storages/chatstorage.db` — chats, messages, scheduled sends, device webhooks and (fork) labels.
+- **Files**: `statics/` — QR codes, downloaded media, sent media.
+
+Keep `storages/` and `statics/` on persistent volumes and back up `storages/`.
+
+## Lifecycle
+
+1. **Created** — `POST /devices` makes a disconnected slot.
+2. **Paired** — QR/code login links the account; the slot gets its `jid`.
+3. **Connected** — on start GOWA reconnects every paired device automatically and keeps reconnecting after network
+   drops.
+4. **Logged out** — the phone removed the linked device, or `POST …/logout`. A `device.logged_out` webhook is sent;
+   pair again to reuse the slot.
+5. **Removed** — `DELETE /devices/{id}` deletes the slot and its stored data.
+
+## After pairing
+
+WhatsApp syncs history and app state (archive, pin, mute, labels) to the new device. The fork rebuilds the label
+store from that app state once per device; see [Labels](/examples/labels#how-the-store-is-filled).
+
+`device.temporary_ban` and `device.reachout_timelock` webhooks tell you when WhatsApp restricts the account.

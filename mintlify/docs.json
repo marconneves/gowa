@@ -1,0 +1,78 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "GOWA (Codgital fork)",
+  "description": "Self-hosted WhatsApp Web multi-device REST API, webhooks and MCP server — fork with WhatsApp Business labels.",
+  "colors": {
+    "primary": "#25D366",
+    "light": "#4ADE80",
+    "dark": "#128C7E"
+  },
+  "favicon": "/favicon.svg",
+  "logo": {
+    "light": "/images/logo.svg",
+    "dark": "/images/logo.svg"
+  },
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Guide",
+        "groups": [
+          {
+            "group": "Getting Started",
+            "pages": ["index", "quickstart", "installation", "authentication", "configuration", "fork-differences"]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": ["concepts/multidevice", "concepts/sessions", "concepts/webhooks"]
+          },
+          {
+            "group": "Usage Examples",
+            "pages": [
+              "examples/sending-messages",
+              "examples/receiving-messages",
+              "examples/media-handling",
+              "examples/group-management",
+              "examples/labels",
+              "examples/scheduled-sends",
+              "examples/interactive-messages",
+              "examples/newsletters"
+            ]
+          },
+          {
+            "group": "Integrations",
+            "pages": ["integrations/mcp", "integrations/chatwoot"]
+          },
+          {
+            "group": "Advanced",
+            "pages": ["advanced/rate-limiting", "advanced/error-handling", "advanced/best-practices"]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": ["api-reference/introduction"]
+          }
+        ],
+        "openapi": "openapi.yaml"
+      }
+    ]
+  },
+  "api": {
+    "playground": { "display": "interactive" },
+    "examples": { "languages": ["curl", "javascript", "python", "go"] }
+  },
+  "navbar": {
+    "links": [
+      { "label": "GitHub", "href": "https://github.com/marconneves/gowa" }
+    ]
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/marconneves/gowa"
+    }
+  }
+}

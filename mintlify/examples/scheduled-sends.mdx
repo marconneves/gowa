@@ -1,0 +1,31 @@
+---
+title: "Scheduled Sends"
+description: "Send any message later, once or on a daily, weekly or monthly repeat, and manage schedules through /send/schedules."
+---
+
+Add scheduling fields to a send request (all types except `interactive`, `chat-presence` and `presence`):
+
+```json
+{
+  "phone": "5511988887777",
+  "message": "Reminder: your appointment is tomorrow",
+  "scheduled_at": "2026-12-01T09:00:00-03:00",
+  "timezone": "America/Sao_Paulo",
+  "recurrence": "weekly",
+  "weekdays": [1, 3],
+  "end_at": "2027-01-31T23:59:59-03:00"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `scheduled_at` | First occurrence (RFC3339) |
+| `timezone` | IANA zone for repeats |
+| `recurrence` | `once` (default), `daily`, `weekly`, `monthly` |
+| `weekdays` / `day_of_month` | Weekly days (0 = Sunday … 6 = Saturday) / day of the month (1–31, clamped) |
+| `end_at`, `occurrence_limit` | When to stop |
+
+Manage them with `GET /send/schedules`, `GET /send/schedules/{id}`, `POST …/pause`, `…/resume`, `…/cancel`.
+
+Schedules survive restarts and wait for an offline device. A retried occurrence keeps the same WhatsApp message id, so
+a send whose acknowledgment was lost is not duplicated under a new id (exactly-once is not guaranteed).

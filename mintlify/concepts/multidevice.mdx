@@ -1,0 +1,40 @@
+---
+title: "Multi-Device & Device Selection"
+description: "Run several WhatsApp accounts on one GOWA server and choose which one each request uses with X-Device-Id."
+---
+
+A GOWA server holds any number of **device slots**. Each slot pairs with one WhatsApp account.
+
+## Managing devices
+
+| Route | Purpose |
+|---|---|
+| `GET /devices` | List slots and their state |
+| `POST /devices` | Create a slot (`{"device_id": "sales"}`; omit to get a generated id) |
+| `GET /devices/{device_id}` | Slot info (`jid` once paired) |
+| `GET /devices/{device_id}/status` | `is_connected`, `is_logged_in` |
+| `GET /devices/{device_id}/login` / `POST …/login/code` | Pair |
+| `POST /devices/{device_id}/reconnect` / `…/logout` | Reconnect / unlink |
+| `DELETE /devices/{device_id}` | Unlink and delete the slot and its data |
+| `GET`/`PATCH /devices/{device_id}/webhook` | Per-device webhook |
+
+## Selecting a device
+
+Every device-scoped route (send, chat, message, group, user, label, …) needs a device:
+
+```bash
+curl -u admin:pass -H 'X-Device-Id: sales' http://localhost:3000/user/my/labels
+# or
+curl -u admin:pass 'http://localhost:3000/user/my/labels?device_id=sales'
+```
+
+When exactly one device exists it is selected by default. Otherwise a request without a device fails with
+`400 DEVICE_ID_REQUIRED`.
+
+<Note>
+The slot id (`sales`) is what you send in `X-Device-Id`. Webhooks and stored data identify the account by its
+WhatsApp JID (`5511999999999@s.whatsapp.net`) in `device_id`.
+</Note>
+
+The MCP endpoint uses the same rule: the `X-Device-Id` header of the MCP connection, overridable per call with a
+`device_id` argument.

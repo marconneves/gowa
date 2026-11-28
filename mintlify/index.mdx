@@ -1,0 +1,42 @@
+---
+title: "GOWA: WhatsApp REST API"
+description: "Self-hosted WhatsApp Web multi-device API in Go: REST, webhooks, an MCP server, Chatwoot integration and WhatsApp Business labels in one binary."
+---
+
+GOWA (Go WhatsApp Web Multidevice) runs a WhatsApp Web linked device on your server and exposes it as an HTTP API.
+It is built on [whatsmeow](https://github.com/tulir/whatsmeow), [Fiber](https://gofiber.io) and SQLite (or PostgreSQL).
+
+This site documents **the Codgital fork** ([marconneves/gowa](https://github.com/marconneves/gowa)) of
+[aldinokemal/go-whatsapp-web-multidevice](https://github.com/aldinokemal/go-whatsapp-web-multidevice). It keeps every
+upstream route and adds full WhatsApp Business label support. See [Fork differences](/fork-differences).
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Run the container, pair a number and send a message.
+  </Card>
+  <Card title="API Reference" icon="code" href="/api-reference/introduction">
+    Every REST route, generated from the OpenAPI contract.
+  </Card>
+  <Card title="Webhooks" icon="bolt" href="/concepts/webhooks">
+    Receive messages, receipts, labels and device events.
+  </Card>
+  <Card title="Labels" icon="tags" href="/examples/labels">
+    Create, edit and apply WhatsApp Business labels (fork feature).
+  </Card>
+</CardGroup>
+
+## What you get
+
+- **REST API** for sending text, media, stickers, contacts, locations, polls, links and presence; managing chats,
+  messages, groups, newsletters, contacts and labels.
+- **Multi-device**: many WhatsApp accounts on one server, selected per request with `X-Device-Id`.
+- **Webhooks** signed with HMAC-SHA-256, global or per device, with event filters.
+- **MCP server** at `/mcp` so AI agents can use WhatsApp through consolidated tools.
+- **Chatwoot** two-way integration.
+- **Scheduled sends** that survive restarts.
+- **Web dashboard** (gowa-ui) served at `/`.
+
+<Warning>
+GOWA uses the unofficial WhatsApp Web protocol. WhatsApp may restrict or ban numbers that send spam or unsolicited
+messages. Read [Sending limits](/advanced/rate-limiting) before going to production.
+</Warning>

@@ -1,0 +1,82 @@
+---
+title: "Labels (WhatsApp Business)"
+description: "Create, edit, delete and apply WhatsApp Business labels to chats and messages, and keep them in sync. Fork feature."
+---
+
+<Info>Fork feature. Writes need a **WhatsApp Business** account; reads work for any account.</Info>
+
+GOWA keeps a per-device store of the account's labels and changes them through WhatsApp app state, the same mechanism
+WhatsApp Web uses. A change made here appears on the phone; a change made on the phone reaches the store and the webhook.
+
+## Routes
+
+All routes are device-scoped (`X-Device-Id`).
+
+| Method | Route | Body / query | Action |
+|---|---|---|---|
+| GET | `/user/my/labels` | | List labels (with `chat_count`) |
+| POST | `/user/my/labels/sync` | | Rebuild the store from WhatsApp |
+| POST | `/user/my/labels` | `{"name":"VIP","color":3}` | Create |
+| POST | `/user/my/labels/{label_id}/update` | `{"name":"VIP customer"}` and/or `{"color":5}` | Rename / recolor |
+| POST | `/user/my/labels/{label_id}/delete` | | Delete |
+| GET | `/user/my/labels/{label_id}/chats` | | Chats with the label |
+| GET | `/user/my/labels/{label_id}/messages` | | Messages with the label |
+| GET | `/chat/{chat_jid}/labels` | | Labels of a chat |
+| POST | `/chat/{chat_jid}/label` | `{"label_id":"13","labeled":true}` | Put (`true`) / take off (`false`) |
+| GET | `/message/{message_id}/labels` | `?phone=5511…` | Labels of a message |
+| POST | `/message/{message_id}/label` | `{"phone":"5511…","label_id":"13","labeled":true}` | Put / take off |
+
+## Example
+
+```bash
+H='-u admin:pass -H X-Device-Id:sales -H Content-Type:application/json'
+# create
+curl $H -X POST http://localhost:3000/user/my/labels -d '{"name":"VIP","color":3}'
+# → {"code":"SUCCESS","results":{"label_id":"13","name":"VIP","color":3,"order_index":6,...}}
+
+# put it on a chat
+curl $H -X POST http://localhost:3000/chat/5511988887777@s.whatsapp.net/label -d '{"label_id":"13","labeled":true}'
+
+# list the chat's labels
+curl $H http://localhost:3000/chat/5511988887777@s.whatsapp.net/labels
+```
+
+## Errors
+
+| Case | HTTP | `code` |
+|---|---|---|
+| Account is not WhatsApp Business | 403 | `NOT_BUSINESS_ACCOUNT` |
+| Color outside 0–19, blank name, missing `labeled`, nothing to update, immutable label | 400 | `VALIDATION_ERROR` |
+| Unknown label | 404 | `NOT_FOUND` |
+
+## Colors
+
+`color` is an index into the WhatsApp Business palette (**0–19**), not RGB. The index→color mapping is not published;
+read the colors from the phone if you need to display them.
+
+## How the store is filled
+
+1. **Live**: every label app state change the device receives updates the store, whatever the webhook filter.
+2. **After pairing**: WhatsApp's initial app state sync emits no events, so GOWA runs one full label sync per device
+   (when the initial sync completes, or 15 s after the first connection of an already-paired device). It runs once;
+   disable with `WHATSAPP_LABEL_AUTO_SYNC=false`. It does not send webhooks.
+3. **On demand**: `POST /user/my/labels/sync`.
+
+## Details
+
+- **IDs**: new labels get the next numeric ID and go after the existing ones.
+- **Edits** resend the whole label (order, predefined ID, type) with the new name/color.
+- **Phone JID vs LID**: a user chat's label may be keyed by phone JID or LID. GOWA writes under the key already in use,
+  otherwise the LID once the account moved to LIDs; removing takes the label off every key. Reads report the phone JID
+  plus `lid`/`chat_lid`.
+- **Message labels** use the stored message to set the from-me flag and the group sender.
+- Spread bulk relabeling over time; write failures leave the store unchanged — retry or resync.
+
+## MCP
+
+Tool `whatsapp_label`: `list`, `sync`, `create`, `update`, `delete`, `label_chat`, `unlabel_chat`, `chat_labels`,
+`label_chats`, `label_message`, `unlabel_message`, `message_labels`, `label_messages`.
+
+## Webhooks
+
+`label.edit` and `label.association` — see [Webhooks](/concepts/webhooks#label-events-fork).

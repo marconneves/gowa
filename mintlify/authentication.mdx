@@ -1,0 +1,46 @@
+---
+title: "Authentication"
+description: "Protect the API with Basic Auth, then pair each WhatsApp account by QR code, pairing code or passkey."
+---
+
+## API authentication
+
+Every route except `/health` requires HTTP Basic Auth. (The Chatwoot webhook receivers verify Chatwoot's signature instead.)
+
+```bash
+APP_BASIC_AUTH=alice:secret1,bob:secret2   # or --basic-auth / -b
+curl -u alice:secret1 http://localhost:3000/devices
+```
+
+- With an empty `APP_BASIC_AUTH`, GOWA refuses to start on a non-loopback address unless
+  `APP_ALLOW_UNAUTHENTICATED=true` is set (only behind an authenticating proxy).
+- State-changing requests from browsers must come from a trusted origin (`APP_TRUSTED_ORIGINS`,
+  `APP_CORS_ALLOWED_ORIGINS`). Server-to-server clients that send no `Origin`/`Referer` are not affected.
+- The MCP endpoint can also use OAuth 2.1; see [MCP](/integrations/mcp).
+
+## Pairing a WhatsApp account
+
+Pairing links the server as a WhatsApp Web device of the phone.
+
+<Tabs>
+  <Tab title="QR code">
+    `GET /devices/{device_id}/login` returns `qr_link` (PNG) and `qr_duration`. Scan it in WhatsApp →
+    Linked devices. Request a new QR when it expires.
+  </Tab>
+  <Tab title="Pairing code">
+    `POST /devices/{device_id}/login/code?phone=<international number>` returns `pair_code`. On the phone choose
+    **Link with phone number instead** and type the code.
+  </Tab>
+  <Tab title="Passkey">
+    Some accounts ask for a passkey confirmation. Use `GET /app/passkey`, `POST /app/passkey/response` and
+    `POST /app/passkey/confirm` (see the API reference).
+  </Tab>
+</Tabs>
+
+The linked-device name shown on the phone is `"<APP_OS> <version>"`, for example `MyApp v9.11.0`. It is set at
+pairing time; changing `APP_OS` later only affects new pairings.
+
+## Logout and removal
+
+- `POST /devices/{device_id}/logout` unlinks the account from WhatsApp and keeps the slot.
+- `DELETE /devices/{device_id}` unlinks it and deletes the slot and its stored data (chats, messages, labels).

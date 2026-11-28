@@ -1,0 +1,31 @@
+---
+title: "Overview"
+description: "How to call the GOWA REST API: base URL, authentication, device selection and response format."
+---
+
+The reference pages are generated from the OpenAPI contract in the repository
+([docs/openapi.yaml](https://github.com/marconneves/gowa/blob/main/docs/openapi.yaml)).
+
+## Base URL
+
+`http://<host>:3000` (plus `APP_BASE_PATH` when set).
+
+## Authentication
+
+HTTP Basic Auth on every route except `/health`.
+
+## Device selection
+
+Device-scoped routes need `X-Device-Id: <device slot id>` (or `?device_id=`). With a single device it is optional.
+
+## Response format
+
+```json
+{ "status": 200, "code": "SUCCESS", "message": "…", "results": {} }
+```
+
+See [Error handling](/advanced/error-handling).
+
+## Fork routes
+
+The **label** group lists the WhatsApp Business label routes added by this fork. Everything else matches upstream.

@@ -1,0 +1,28 @@
+---
+title: "Error Handling"
+description: "GOWA's response envelope, error codes and HTTP statuses, and how to handle them."
+---
+
+Every response uses the same envelope:
+
+```json
+{ "status": 200, "code": "SUCCESS", "message": "Label created", "results": { "label_id": "13" } }
+```
+
+Errors keep the shape with a non-200 `status` and a machine-readable `code`:
+
+| HTTP | `code` | Meaning |
+|---|---|---|
+| 400 | `VALIDATION_ERROR`, `BAD_REQUEST`, `INVALID_JID` | Fix the request |
+| 400 | `DEVICE_ID_REQUIRED` | Send `X-Device-Id` (several devices exist) |
+| 401 | `AUTHENTICATION_ERROR` (or plain `Unauthorized`) | Missing/invalid Basic Auth, or the device is not connected/logged in |
+| 403 | `NOT_BUSINESS_ACCOUNT` | **Fork.** Label write on a consumer account |
+| 403 | `AVATAR_HIDDEN` | Avatar hidden by privacy |
+| 404 | `NOT_FOUND`, `AVATAR_NOT_SET` | Unknown device, label, schedule… / no avatar |
+| 429 | `WA_REACHOUT_TIMELOCK` | WhatsApp error 463: restricted from reaching new contacts |
+| 500 | `INVALID_WA_CLI` | Device has no client (not paired) — check `/devices/{id}/status` |
+| 500 | `INTERNAL_SERVER_ERROR`, `UPLOAD_MEDIA_ERROR`, `WEBHOOK_ERROR` | Unexpected; see logs |
+| 504 | – | A WhatsApp call timed out; retry |
+
+Retry only idempotent reads and timeouts. For sends, check the result (or the `message.ack` webhook) before
+resending to avoid duplicates.

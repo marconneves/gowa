@@ -1,0 +1,46 @@
+---
+title: "Fork differences"
+description: "What the Codgital fork adds to upstream GOWA, how it is versioned and the upgrade rules."
+---
+
+This fork tracks upstream [aldinokemal/go-whatsapp-web-multidevice](https://github.com/aldinokemal/go-whatsapp-web-multidevice)
+and keeps all of its routes and payloads. The differences are:
+
+## WhatsApp Business labels
+
+Full label support, which upstream only had as webhooks:
+
+- a per-device **label store** (labels, label↔chat, label↔message), filled by WhatsApp app state events and rebuilt
+  once after pairing (`WHATSAPP_LABEL_AUTO_SYNC`);
+- **REST** routes to list, create, rename/recolor, delete, and put labels on chats and messages;
+- **webhooks** `label.edit` and `label.association` now cover message labels and carry the label name and color;
+- the **MCP** tool `whatsapp_label`.
+
+Guide: [Labels](/examples/labels). Routes: the **label** group in the [API reference](/api-reference/introduction).
+
+## Media type of stored files
+
+Upstream serves every stored non-image file under `/statics` as `application/octet-stream`. The fork keeps the real
+type for audio, video and PDF (`audio/ogg`, `video/mp4`, `application/pdf`, …) so API clients that read the media
+type from the download get it right. Files are still served as attachments with `X-Content-Type-Options: nosniff`,
+and anything that sniffs as markup stays `application/octet-stream`.
+
+## Images and versions
+
+| | |
+|---|---|
+| Image | `ghcr.io/marconneves/gowa:<upstream version>-cg.<n>` (amd64 + arm64), e.g. `v9.11.0-cg.1`; `latest` follows the newest tag |
+| `GET /app/info` → `version` | the upstream version (`v9.11.0`); the `-cg.<n>` suffix is only in the image tag |
+| Linked-device name on the phone | `"<APP_OS> v9.11.0"` |
+
+## Upgrade rules
+
+<Warning>
+The chat-storage schema is versioned by **position**. The fork adds migrations 55–59 (labels). A database migrated by
+a fork image must **not** be started with a newer upstream image: upstream's own migrations 55+ would be considered
+already applied and skipped.
+</Warning>
+
+- Upstream `v9.7.0` → fork: safe. Migrations run on start; devices and webhooks are kept.
+- Fork → upstream `v9.7.0` (rollback): safe. The old code ignores the extra tables.
+- Fork → newer upstream: **don't**. Stay on the fork; it is kept in sync with upstream.

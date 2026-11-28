@@ -1,0 +1,50 @@
+---
+title: "Sending Messages"
+description: "Send text, media, contacts, locations, links, polls and presence with the /send endpoints."
+---
+
+All `/send/*` routes take a `phone` (international number, user JID, LID or group JID) and need `X-Device-Id`.
+They return the WhatsApp `message_id`.
+
+## Text
+
+```bash
+curl -u admin:pass -H 'X-Device-Id: sales' -H 'Content-Type: application/json' \
+  -X POST http://localhost:3000/send/message \
+  -d '{"phone":"5511988887777","message":"Hello @5511977776666!","reply_message_id":"3EB0..."}'
+```
+
+- Mention with `@<number>` in the text, or silently with `mentions: ["5511…"]`; `@everyone` mentions all group members.
+- `duration` sets a disappearing timer (seconds) for this message.
+
+## Media
+
+`/send/image`, `/send/video`, `/send/audio`, `/send/file` and `/send/sticker` accept `multipart/form-data` with
+either the file field (`image`, `video`, …) or a `*_url` to fetch:
+
+```bash
+curl -u admin:pass -H 'X-Device-Id: sales' -X POST http://localhost:3000/send/image \
+  -F phone=5511988887777 -F caption='Our menu' -F image=@menu.jpg
+```
+
+Useful options: `view_once`, `compress`, `hd` (image/video), `ptt=true` for a voice note (audio), `gif_playback`
+(video). Stickers are converted to 512×512 WebP. See [Media handling](/examples/media-handling) for limits.
+
+## Other types
+
+| Route | Body |
+|---|---|
+| `/send/contact` | `contact_name`, `contact_phone` |
+| `/send/location` | `latitude`, `longitude` |
+| `/send/link` | `link`, `caption` (link preview) |
+| `/send/poll` | `question`, `options[]`, `max_answer` |
+| `/send/presence` | `type`: `available` / `unavailable` |
+| `/send/chat-presence` | `action`: `start` / `stop` typing in a chat |
+| `/send/interactive` | Buttons, lists, carousels ([experimental](/examples/interactive-messages)) |
+
+## Acting on sent messages
+
+`/message/{message_id}/reaction`, `/update` (edit within 15 min), `/revoke`, `/delete`, `/forward`, `/star`,
+`/read`, `/played` and, in the fork, `/label` ([Labels](/examples/labels)).
+
+Any send can be scheduled — see [Scheduled sends](/examples/scheduled-sends).

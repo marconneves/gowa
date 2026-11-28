@@ -1,0 +1,70 @@
+---
+title: "Configuration Reference"
+description: "GOWA environment variables and command-line flags, with defaults."
+---
+
+Configuration comes from flags, environment variables and an optional `src/.env` file. A set environment value
+overrides the matching flag (except for a few security flags listed in the readme); `.env` only fills variables that
+are not already set. Run `./whatsapp --help` for every flag.
+
+## Application
+
+| Variable | Default | Description |
+|---|---|---|
+| `APP_PORT` | `3000` | HTTP port |
+| `APP_HOST` | `0.0.0.0` | Bind address |
+| `APP_DEBUG` | `false` | Debug logging |
+| `APP_OS` | `GOWA` | Linked-device name prefix shown on the phone |
+| `APP_TIMEZONE` | `UTC` | IANA timezone for timestamps in REST/MCP responses |
+| `APP_BASIC_AUTH` | – | `user:pass` list, comma-separated. Required on non-loopback binds |
+| `APP_ALLOW_UNAUTHENTICATED` | `false` | Allow no auth on a non-loopback bind (behind an auth proxy only) |
+| `APP_TRUSTED_ORIGINS` | – | Extra browser origins allowed to make changes |
+| `APP_BASE_PATH` | – | Serve under a sub-path, e.g. `/gowa` |
+| `APP_TRUSTED_PROXIES` | – | Trusted proxy ranges |
+| `APP_CORS_ALLOWED_ORIGINS` | – | Allowed CORS origins |
+| `APP_UI_ENABLED` | `true` | Serve the gowa-ui dashboard at `/` |
+| `MCP_ENABLED` | `true` | Serve MCP at `/mcp` |
+| `MCP_OAUTH_ENABLED` | `false` | OAuth 2.1 for MCP |
+
+## Storage
+
+| Variable | Default | Description |
+|---|---|---|
+| `DB_URI` | `file:storages/whatsapp.db` | WhatsApp session store (SQLite or PostgreSQL) |
+| `DB_KEYS_URI` | – | Optional separate key-cache store |
+| `CHAT_STORAGE_MAX_OPEN_CONNS` | `5` | SQLite connections for chat storage |
+
+## WhatsApp behavior
+
+| Variable | Default | Description |
+|---|---|---|
+| `WHATSAPP_AUTO_REPLY` | – | Automatic reply text |
+| `WHATSAPP_AUTO_MARK_READ` | `false` | Mark incoming messages as read |
+| `WHATSAPP_AUTO_DOWNLOAD_MEDIA` | `true` | Download incoming media to `/statics/media` |
+| `WHATSAPP_IGNORE_STATUS_MEDIA` | `false` | Skip status media downloads |
+| `WHATSAPP_AUTO_REJECT_CALL` | `false` | Reject incoming calls |
+| `WHATSAPP_ACCOUNT_VALIDATION` | `true` | Check that a number is on WhatsApp before sending |
+| `WHATSAPP_PRESENCE_ON_CONNECT` | `unavailable` | `available`, `unavailable` or `none` |
+| `WHATSAPP_FULL_HISTORY_SYNC` | `false` | Ask for full history on new pairings |
+| `WHATSAPP_PROXY` | – | SOCKS5/HTTP proxy for the WhatsApp socket |
+| `WHATSAPP_PRESENCE_PULSE_ENABLED` | `true` | Daily presence pulse |
+| `WHATSAPP_LABEL_AUTO_SYNC` | `true` | **Fork.** Rebuild each device's labels from WhatsApp once after pairing |
+
+## Webhooks
+
+| Variable | Default | Description |
+|---|---|---|
+| `WHATSAPP_WEBHOOK` | – | Global webhook URL(s), comma-separated |
+| `WHATSAPP_WEBHOOK_SECRET` | random per process | HMAC key for `X-Hub-Signature-256`. Set a stable one |
+| `WHATSAPP_WEBHOOK_EVENTS` | all | Event whitelist, e.g. `message,message.ack,label.edit,label.association` |
+| `WHATSAPP_WEBHOOK_IGNORE_JIDS` | – | JIDs/wildcards not forwarded |
+| `WHATSAPP_WEBHOOK_INSECURE_SKIP_VERIFY` | `false` | Skip TLS verification (insecure) |
+| `WHATSAPP_WEBHOOK_DEVICE_MERGE_GLOBAL` | `false` | Device webhooks add to global URLs instead of replacing them |
+
+## Chatwoot
+
+`CHATWOOT_ENABLED`, `CHATWOOT_URL`, `CHATWOOT_API_TOKEN`, `CHATWOOT_ACCOUNT_ID`, `CHATWOOT_INBOX_ID` and the other
+`CHATWOOT_*` options are described in [Chatwoot](/integrations/chatwoot).
+
+The complete, always-current table is in the
+[readme](https://github.com/marconneves/gowa/blob/main/readme.md#available-environment-variables).
