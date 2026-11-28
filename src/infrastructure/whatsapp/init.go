@@ -9,6 +9,7 @@ import (
 
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/config"
 	domainChatStorage "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/chatstorage"
+	"github.com/aldinokemal/go-whatsapp-web-multidevice/infrastructure/callaudio"
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/pkg/utils"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/store/sqlstore"
@@ -122,6 +123,8 @@ func InitWaCLI(ctx context.Context, storeContainer, keysStoreContainer *sqlstore
 
 	dm := InitializeDeviceManager(storeContainer, keysStoreContainer, deviceRepo)
 	dm.EnsureDefault(instance)
+	// Experimental call POC: must be attached before the client connects.
+	callaudio.Attach(client)
 	client.AddEventHandler(dm.eventHandler(client))
 
 	globalStateMu.Lock()

@@ -1,0 +1,195 @@
+package callaudio
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"math"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gotranspile/g722"
+	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v4/pkg/media"
+)
+
+func tone(n int, freq float64, phase *float64) []float32 {
+	out := make([]float32, n)
+	for i := range out {
+		out[i] = float32(0.5 * math.Sin(*phase))
+		*phase += 2 * math.Pi * freq / sampleRate
+	}
+	return out
+}
+
+func rms(x []float32) float64 {
+	var s float64
+	for _, v := range x {
+		s += float64(v) * float64(v)
+	}
+	return math.Sqrt(s / float64(len(x)))
+}
+
+func TestMicSourcePrefillUnderrunAndCap(t *testing.T) {
+	m := newMicSource(nil)
+	if f, _ := m.ReadFrame(); rms(f) != 0 || m.silent.Load() != 1 {
+		t.Fatalf("expected silence before prefill")
+	}
+	var ph float64
+	m.Push(tone(frameSamples, 440, &ph)) // 60 ms < 80 ms prefill
+	if f, _ := m.ReadFrame(); rms(f) != 0 {
+		t.Fatalf("expected silence until prefill reached")
+	}
+	m.Push(tone(frameSamples, 440, &ph)) // 120 ms buffered
+	if f, _ := m.ReadFrame(); rms(f) < 0.3 {
+		t.Fatalf("expected tone after prefill, rms=%f", rms(f))
+	}
+	_, _ = m.ReadFrame() // drains the remaining 60 ms
+	if f, _ := m.ReadFrame(); rms(f) != 0 || m.underrun.Load() != 1 {
+		t.Fatalf("expected underrun silence, underruns=%d", m.underrun.Load())
+	}
+	m.Push(make([]float32, sampleRate)) // 1 s burst is trimmed
+	if got := m.Buffered(); got != micTrimTo {
+		t.Fatalf("buffer not trimmed: %d", got)
+	}
+}
+
+func TestStereoRecorderPairsSkewAndHeader(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.wav")
+	r, err := newStereoRecorder(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := make([]float32, frameSamples)
+	for i := range one {
+		one[i] = 0.5
+	}
+	// Peer silent (muted/unanswered audio): left must still be written after maxSkew.
+	for i := 0; i < maxSkewFrames+3; i++ {
+		r.Left(one)
+	}
+	r.Right(one)
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if string(data[0:4]) != "RIFF" || binary.LittleEndian.Uint16(data[22:24]) != 2 {
+		t.Fatalf("bad header")
+	}
+	frames := maxSkewFrames + 3
+	if got := binary.LittleEndian.Uint32(data[40:44]); got != uint32(frames*frameSamples*4) {
+		t.Fatalf("data len %d", got)
+	}
+	// First sample pair: left 0.5, right 0 (right frame was paired later).
+	l := int16(binary.LittleEndian.Uint16(data[44:46]))
+	if l < 16000 {
+		t.Fatalf("left channel missing: %d", l)
+	}
+
+	var mono bytes.Buffer
+	if err := WriteMonoMix(&mono, path); err != nil {
+		t.Fatal(err)
+	}
+	mb := mono.Bytes()
+	if binary.LittleEndian.Uint16(mb[22:24]) != 1 || binary.LittleEndian.Uint32(mb[40:44]) != uint32(frames*frameSamples*2) {
+		t.Fatalf("bad mono header")
+	}
+}
+
+// TestBrowserBridgeLoopback plays the browser with a second pion peer: its G.722 tone
+// must reach the mic source, and peer frames sent through the bridge must reach it.
+func TestBrowserBridgeLoopback(t *testing.T) {
+	api, err := newWebRTCAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser, err := api.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer browser.Close()
+	micTrack, _ := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeG722, ClockRate: 8000, Channels: 1}, "mic", "browser")
+	if _, err := browser.AddTrack(micTrack); err != nil {
+		t.Fatal(err)
+	}
+	var heard atomic.Uint64
+	browser.OnTrack(func(tr *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		dec := g722.NewDecoder(g722.Rate64000, 0)
+		pcm := make([]int16, 4096)
+		for {
+			pkt, _, err := tr.ReadRTP()
+			if err != nil {
+				return
+			}
+			n := dec.Decode(pcm, pkt.Payload)
+			var loud int
+			for _, v := range pcm[:n] {
+				if v > 8000 || v < -8000 {
+					loud++
+				}
+			}
+			if loud > 0 {
+				heard.Add(1)
+			}
+		}
+	})
+	connected := make(chan struct{})
+	browser.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
+		if st == webrtc.PeerConnectionStateConnected {
+			close(connected)
+		}
+	})
+	offer, _ := browser.CreateOffer(nil)
+	gathered := webrtc.GatheringCompletePromise(browser)
+	_ = browser.SetLocalDescription(offer)
+	<-gathered
+
+	mic := newMicSource(nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	bridge, answer, err := newBrowserBridge(ctx, browser.LocalDescription().SDP, mic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.Close()
+	if err := browser.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-connected:
+	case <-time.After(15 * time.Second):
+		t.Fatal("browser peer never connected")
+	}
+	enc := g722.NewEncoder(g722.Rate64000, 0)
+	var ph, ph2 float64
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && (mic.pushed.Load() < sampleRate/2 || heard.Load() < 10) {
+		// browser -> server: 20 ms of 440 Hz
+		pcmF := tone(320, 440, &ph)
+		pcm := make([]int16, len(pcmF))
+		for i, v := range pcmF {
+			pcm[i] = floatToS16(v)
+		}
+		out := make([]byte, 160)
+		n := enc.Encode(out, pcm)
+		_ = micTrack.WriteSample(media.Sample{Data: out[:n], Duration: 20 * time.Millisecond})
+		// server -> browser: 60 ms frame every third tick
+		bridge.Send(tone(frameSamples/3, 880, &ph2))
+		time.Sleep(20 * time.Millisecond)
+	}
+	if mic.pushed.Load() < sampleRate/2 {
+		t.Fatalf("browser audio did not reach mic source: %d samples", mic.pushed.Load())
+	}
+	f1, _ := mic.ReadFrame()
+	f2, _ := mic.ReadFrame()
+	if rms(f1)+rms(f2) < 0.2 {
+		t.Fatalf("decoded browser tone too quiet: %f %f", rms(f1), rms(f2))
+	}
+	if heard.Load() < 10 {
+		t.Fatalf("peer audio did not reach the browser: %d packets", heard.Load())
+	}
+}

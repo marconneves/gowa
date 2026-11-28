@@ -1,0 +1,178 @@
+package callaudio
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/gotranspile/g722"
+	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v4/pkg/media"
+	"github.com/sirupsen/logrus"
+)
+
+// browserBridge is one WebRTC peer connection between the seller's browser and the
+// call. The browser leg uses G.722: it is wideband 16 kHz like WhatsApp's MLow, every
+// mainstream browser supports it, and it has a pure-Go codec (no libopus/CGO). Opus on
+// the browser leg is a later upgrade once an Opus encoder is available in the build.
+type browserBridge struct {
+	pc       *webrtc.PeerConnection
+	track    *webrtc.TrackLocalStaticSample
+	encMu    sync.Mutex
+	enc      *g722.Encoder
+	pcmBuf   []int16
+	outBuf   []byte
+	closed   atomic.Bool
+	rxPkts   atomic.Uint64
+	txFrames atomic.Uint64
+	state    atomic.Value // webrtc.PeerConnectionState string
+}
+
+const g722FrameDur = 20 * time.Millisecond
+
+func newWebRTCAPI() (*webrtc.API, error) {
+	me := &webrtc.MediaEngine{}
+	if err := me.RegisterCodec(webrtc.RTPCodecParameters{
+		RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeG722, ClockRate: 8000, Channels: 1},
+		PayloadType:        9,
+	}, webrtc.RTPCodecTypeAudio); err != nil {
+		return nil, err
+	}
+	return webrtc.NewAPI(webrtc.WithMediaEngine(me)), nil
+}
+
+// newBrowserBridge answers the browser's SDP offer. Browser audio is decoded to 16 kHz
+// PCM and pushed into mic; peer audio is encoded and sent back through the returned
+// bridge's Send. The answer is returned only after ICE gathering completes, so the
+// browser needs no trickle-ICE channel.
+func newBrowserBridge(ctx context.Context, offerSDP string, mic *micSource) (*browserBridge, string, error) {
+	api, err := newWebRTCAPI()
+	if err != nil {
+		return nil, "", err
+	}
+	pc, err := api.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		return nil, "", err
+	}
+	b := &browserBridge{pc: pc, enc: g722.NewEncoder(g722.Rate64000, 0)}
+	b.state.Store("new")
+
+	track, err := webrtc.NewTrackLocalStaticSample(
+		webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeG722, ClockRate: 8000, Channels: 1},
+		"whatsapp-peer", "gowa-call",
+	)
+	if err != nil {
+		pc.Close()
+		return nil, "", err
+	}
+	sender, err := pc.AddTrack(track)
+	if err != nil {
+		pc.Close()
+		return nil, "", err
+	}
+	b.track = track
+	go func() { // drain RTCP so the sender's interceptors keep running
+		buf := make([]byte, 1500)
+		for {
+			if _, _, err := sender.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+
+	pc.OnTrack(func(remote *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		if remote.Kind() != webrtc.RTPCodecTypeAudio {
+			return
+		}
+		logrus.Infof("callaudio: browser audio track up (%s)", remote.Codec().MimeType)
+		dec := g722.NewDecoder(g722.Rate64000, 0)
+		pcm := make([]int16, 4096)
+		for {
+			pkt, _, err := remote.ReadRTP()
+			if err != nil {
+				return
+			}
+			b.rxPkts.Add(1)
+			if len(pkt.Payload) == 0 {
+				continue
+			}
+			if need := len(pkt.Payload) * 2; need > len(pcm) {
+				pcm = make([]int16, need)
+			}
+			n := dec.Decode(pcm, pkt.Payload)
+			samples := make([]float32, n)
+			for i := 0; i < n; i++ {
+				samples[i] = s16ToFloat(pcm[i])
+			}
+			mic.Push(samples)
+		}
+	})
+	pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
+		b.state.Store(s.String())
+		logrus.Infof("callaudio: browser WebRTC state %s", s)
+	})
+
+	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offerSDP}); err != nil {
+		pc.Close()
+		return nil, "", fmt.Errorf("set remote description: %w", err)
+	}
+	answer, err := pc.CreateAnswer(nil)
+	if err != nil {
+		pc.Close()
+		return nil, "", fmt.Errorf("create answer: %w", err)
+	}
+	gathered := webrtc.GatheringCompletePromise(pc)
+	if err := pc.SetLocalDescription(answer); err != nil {
+		pc.Close()
+		return nil, "", fmt.Errorf("set local description: %w", err)
+	}
+	select {
+	case <-gathered:
+	case <-ctx.Done():
+		pc.Close()
+		return nil, "", errors.New("ICE gathering timed out")
+	}
+	return b, pc.LocalDescription().SDP, nil
+}
+
+// Send encodes one 60 ms 16 kHz frame of the lead's audio and writes it to the browser
+// as three 20 ms G.722 samples.
+func (b *browserBridge) Send(frame []float32) {
+	if b == nil || b.closed.Load() {
+		return
+	}
+	b.encMu.Lock()
+	defer b.encMu.Unlock()
+	if cap(b.pcmBuf) < len(frame) {
+		b.pcmBuf = make([]int16, len(frame))
+		b.outBuf = make([]byte, len(frame)/2)
+	}
+	pcm := b.pcmBuf[:len(frame)]
+	for i, v := range frame {
+		pcm[i] = floatToS16(v)
+	}
+	n := b.enc.Encode(b.outBuf, pcm)
+	out := b.outBuf[:n]
+	const chunk = sampleRate / 50 / 2 // 20 ms of G.722 = 320 samples = 160 bytes
+	for off := 0; off < len(out); off += chunk {
+		end := off + chunk
+		if end > len(out) {
+			end = len(out)
+		}
+		data := append([]byte(nil), out[off:end]...)
+		if err := b.track.WriteSample(media.Sample{Data: data, Duration: g722FrameDur}); err != nil {
+			return
+		}
+	}
+	b.txFrames.Add(1)
+}
+
+func (b *browserBridge) Close() {
+	if b == nil || !b.closed.CompareAndSwap(false, true) {
+		return
+	}
+	_ = b.pc.Close()
+}

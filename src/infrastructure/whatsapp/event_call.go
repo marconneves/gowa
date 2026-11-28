@@ -7,6 +7,7 @@ import (
 
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/config"
 	domainChatStorage "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/chatstorage"
+	"github.com/aldinokemal/go-whatsapp-web-multidevice/infrastructure/callaudio"
 	"github.com/sirupsen/logrus"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types/events"
@@ -96,4 +97,10 @@ func createCallOfferPayload(ctx context.Context, evt *events.CallOffer, deviceID
 func forwardCallOfferToWebhook(ctx context.Context, evt *events.CallOffer, deviceID string, client *whatsmeow.Client, autoRejected bool) error {
 	payload := createCallOfferPayload(ctx, evt, deviceID, client, autoRejected)
 	return forwardPayloadToConfiguredWebhooks(ctx, payload, "call.offer")
+}
+
+func init() {
+	// call.state events from the experimental outbound-call POC use the same
+	// webhook targets, filters and signing as every other event.
+	callaudio.SetEventForwarder(forwardPayloadToConfiguredWebhooks)
 }
