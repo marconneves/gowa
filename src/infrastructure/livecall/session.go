@@ -103,27 +103,27 @@ type Session struct {
 
 // Snapshot is the JSON view of a session.
 type Snapshot struct {
-	CallID       string         `json:"call_id"`
-	DeviceID     string         `json:"device_id"`
-	To           string         `json:"to"`
-	ChatJID      string         `json:"chat_jid"`
-	Direction    string         `json:"direction"`
-	Video        bool           `json:"video"`
-	State        string         `json:"state"`
-	Reason       string         `json:"reason,omitempty"`
-	RawReason    string         `json:"raw_reason,omitempty"`
-	StartedAt    time.Time      `json:"started_at"`
-	RingingAt    *time.Time     `json:"ringing_at,omitempty"`
-	AcceptedAt   *time.Time     `json:"accepted_at,omitempty"`
-	EndedAt      *time.Time     `json:"ended_at,omitempty"`
-	DurationSec  float64        `json:"duration_sec"`
-	RingSec      float64        `json:"ring_sec"`
-	Recording    bool           `json:"recording_available"`
-	MediaState   string         `json:"media_state,omitempty"` // browser WebRTC connection state
-	LocalVideo   bool           `json:"local_video"`
-	PeerVideo    bool           `json:"peer_video"`
-	Live         bool           `json:"live"`
-	Stats        map[string]any `json:"stats,omitempty"`
+	CallID      string         `json:"call_id"`
+	DeviceID    string         `json:"device_id"`
+	To          string         `json:"to"`
+	ChatJID     string         `json:"chat_jid"`
+	Direction   string         `json:"direction"`
+	Video       bool           `json:"video"`
+	State       string         `json:"state"`
+	Reason      string         `json:"reason,omitempty"`
+	RawReason   string         `json:"raw_reason,omitempty"`
+	StartedAt   time.Time      `json:"started_at"`
+	RingingAt   *time.Time     `json:"ringing_at,omitempty"`
+	AcceptedAt  *time.Time     `json:"accepted_at,omitempty"`
+	EndedAt     *time.Time     `json:"ended_at,omitempty"`
+	DurationSec float64        `json:"duration_sec"`
+	RingSec     float64        `json:"ring_sec"`
+	Recording   bool           `json:"recording_available"`
+	MediaState  string         `json:"media_state,omitempty"` // browser WebRTC connection state
+	LocalVideo  bool           `json:"local_video"`
+	PeerVideo   bool           `json:"peer_video"`
+	Live        bool           `json:"live"`
+	Stats       map[string]any `json:"stats,omitempty"`
 }
 
 var (
