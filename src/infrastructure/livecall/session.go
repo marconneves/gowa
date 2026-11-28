@@ -1,4 +1,4 @@
-package callaudio
+package livecall
 
 import (
 	"context"
@@ -154,7 +154,7 @@ func Start(ctx context.Context, wa *whatsmeow.Client, phone string) (*Snapshot, 
 				s.mic.onFrame = rec.Left
 				s.sink.onFrame = rec.Right
 			} else {
-				logrus.Errorf("callaudio: cannot create recording %s: %v", path, err)
+				logrus.Errorf("livecall: cannot create recording %s: %v", path, err)
 			}
 		}
 	}
@@ -170,7 +170,7 @@ func Start(ctx context.Context, wa *whatsmeow.Client, phone string) (*Snapshot, 
 	call.OnPeerAccept(func() { s.transition(StateAccepted, func() { s.acceptedAt = time.Now() }) })
 	call.OnEnd(func(reason string) { s.onEnd(reason) })
 
-	logrus.Infof("callaudio: outbound call %s from %s placed", s.id, dev)
+	logrus.Infof("livecall: outbound call %s from %s placed", s.id, dev)
 	s.emit(StateCalling)
 	go s.ringWatchdog()
 	return s.Snapshot(), nil
@@ -234,7 +234,7 @@ func (s *Session) ringWatchdog() {
 	}
 	s.mu.Unlock()
 	if unanswered && call != nil {
-		logrus.Infof("callaudio: call %s not answered in %s, hanging up", s.id, RingTimeout)
+		logrus.Infof("livecall: call %s not answered in %s, hanging up", s.id, RingTimeout)
 		_ = call.Hangup()
 	}
 }
@@ -273,7 +273,7 @@ func (s *Session) onEnd(raw string) {
 	}
 	if rec != nil {
 		if err := rec.Close(); err != nil {
-			logrus.Errorf("callaudio: finalize recording %s: %v", s.id, err)
+			logrus.Errorf("livecall: finalize recording %s: %v", s.id, err)
 		}
 	}
 	sessionsMu.Lock()
@@ -286,7 +286,7 @@ func (s *Session) onEnd(raw string) {
 		s.emit(StateRejected)
 	}
 	snap := s.Snapshot()
-	logrus.Infof("callaudio: call %s ended reason=%s raw=%q duration=%.1fs", s.id, snap.Reason, raw, snap.DurationSec)
+	logrus.Infof("livecall: call %s ended reason=%s raw=%q duration=%.1fs", s.id, snap.Reason, raw, snap.DurationSec)
 	s.emit(StateEnded)
 }
 
@@ -305,7 +305,7 @@ func End(callID string) (*Snapshot, error) {
 	call := s.call
 	s.mu.Unlock()
 	if err := call.Hangup(); err != nil {
-		logrus.Warnf("callaudio: hangup %s: %v", callID, err)
+		logrus.Warnf("livecall: hangup %s: %v", callID, err)
 	}
 	return s.Snapshot(), nil
 }
@@ -434,7 +434,7 @@ func (s *Session) emit(state string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := fwd(ctx, body, "call.state"); err != nil {
-			logrus.Errorf("callaudio: forward call.state %s: %v", state, err)
+			logrus.Errorf("livecall: forward call.state %s: %v", state, err)
 		}
 	}()
 }

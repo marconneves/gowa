@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/aldinokemal/go-whatsapp-web-multidevice/infrastructure/callaudio"
+	"github.com/aldinokemal/go-whatsapp-web-multidevice/infrastructure/livecall"
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/pkg/utils"
 	"github.com/gofiber/fiber/v3"
 )
@@ -45,30 +45,30 @@ func callAudioError(c fiber.Ctx, err error) error {
 	status := fiber.StatusInternalServerError
 	code := "CALL_ERROR"
 	switch {
-	case errors.Is(err, callaudio.ErrDisabled), errors.Is(err, callaudio.ErrNotAttached):
+	case errors.Is(err, livecall.ErrDisabled), errors.Is(err, livecall.ErrNotAttached):
 		status, code = fiber.StatusNotImplemented, "CALL_AUDIO_DISABLED"
-	case errors.Is(err, callaudio.ErrNotLoggedIn):
+	case errors.Is(err, livecall.ErrNotLoggedIn):
 		status, code = fiber.StatusServiceUnavailable, "DEVICE_NOT_READY"
-	case errors.Is(err, callaudio.ErrBusy):
+	case errors.Is(err, livecall.ErrBusy):
 		status, code = fiber.StatusConflict, "DEVICE_BUSY"
-	case errors.Is(err, callaudio.ErrNotFound):
+	case errors.Is(err, livecall.ErrNotFound):
 		status, code = fiber.StatusNotFound, "CALL_NOT_FOUND"
-	case errors.Is(err, callaudio.ErrEnded), errors.Is(err, callaudio.ErrHasBrowser):
+	case errors.Is(err, livecall.ErrEnded), errors.Is(err, livecall.ErrHasBrowser):
 		status, code = fiber.StatusConflict, "CALL_STATE_CONFLICT"
 	}
 	return c.Status(status).JSON(utils.ResponseData{Status: status, Code: code, Message: err.Error()})
 }
 
 // sessionForRequest returns the call only when it belongs to the request's device.
-func sessionForRequest(c fiber.Ctx) (*callaudio.Session, error) {
-	s := callaudio.Get(c.Params("id"))
+func sessionForRequest(c fiber.Ctx) (*livecall.Session, error) {
+	s := livecall.Get(c.Params("id"))
 	if s == nil {
-		return nil, callaudio.ErrNotFound
+		return nil, livecall.ErrNotFound
 	}
 	device := getDeviceFromCtx(c)
 	if device == nil || device.GetClient() == nil || device.GetClient().Store == nil || device.GetClient().Store.ID == nil ||
 		device.GetClient().Store.ID.ToNonAD().String() != s.DeviceID() {
-		return nil, callaudio.ErrNotFound
+		return nil, livecall.ErrNotFound
 	}
 	return s, nil
 }
@@ -84,9 +84,9 @@ func startCall(c fiber.Ctx) error {
 	}
 	device := getDeviceFromCtx(c)
 	if device == nil || device.GetClient() == nil {
-		return callAudioError(c, callaudio.ErrNotLoggedIn)
+		return callAudioError(c, livecall.ErrNotLoggedIn)
 	}
-	snap, err := callaudio.Start(c.Context(), device.GetClient(), phone)
+	snap, err := livecall.Start(c.Context(), device.GetClient(), phone)
 	if err != nil {
 		return callAudioError(c, err)
 	}
@@ -107,8 +107,8 @@ func endCall(c fiber.Ctx) error {
 	if err != nil {
 		return callAudioError(c, err)
 	}
-	snap, err := callaudio.End(c.Params("id"))
-	if err != nil && !errors.Is(err, callaudio.ErrEnded) {
+	snap, err := livecall.End(c.Params("id"))
+	if err != nil && !errors.Is(err, livecall.ErrEnded) {
 		return callAudioError(c, err)
 	}
 	if snap == nil {
@@ -125,7 +125,7 @@ func callWebRTC(c fiber.Ctx) error {
 	if err := c.Bind().Body(&req); err != nil || strings.TrimSpace(req.SDP) == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(utils.ResponseData{Status: 400, Code: "VALIDATION_ERROR", Message: "sdp offer is required"})
 	}
-	answer, err := callaudio.ConnectBrowser(c.Context(), c.Params("id"), req.SDP)
+	answer, err := livecall.ConnectBrowser(c.Context(), c.Params("id"), req.SDP)
 	if err != nil {
 		return callAudioError(c, err)
 	}
@@ -140,21 +140,21 @@ func callRecording(c fiber.Ctx) error {
 		return callAudioError(c, err)
 	}
 	snap := s.Snapshot()
-	if snap.State != callaudio.StateEnded {
-		return callAudioError(c, fmt.Errorf("%w: recording is available after the call ends", callaudio.ErrEnded))
+	if snap.State != livecall.StateEnded {
+		return callAudioError(c, fmt.Errorf("%w: recording is available after the call ends", livecall.ErrEnded))
 	}
-	path := callaudio.RecordingPath(snap.CallID)
+	path := livecall.RecordingPath(snap.CallID)
 	if path == "" {
-		return callAudioError(c, callaudio.ErrNotFound)
+		return callAudioError(c, livecall.ErrNotFound)
 	}
 	if _, err := os.Stat(path); err != nil {
-		return callAudioError(c, callaudio.ErrNotFound)
+		return callAudioError(c, livecall.ErrNotFound)
 	}
 	c.Set("Cache-Control", "no-store")
 	c.Type("wav")
 	if strings.EqualFold(c.Query("channels"), "mono") {
 		c.Attachment(snap.CallID + "-mono.wav")
-		return callaudio.WriteMonoMix(c.Response().BodyWriter(), path)
+		return livecall.WriteMonoMix(c.Response().BodyWriter(), path)
 	}
 	c.Attachment(snap.CallID + ".wav")
 	return c.SendFile(path)

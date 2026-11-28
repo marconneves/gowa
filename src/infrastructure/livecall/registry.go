@@ -1,4 +1,4 @@
-// Package callaudio is the EXPERIMENTAL proof of concept for outbound WhatsApp voice
+// Package livecall is the EXPERIMENTAL proof of concept for outbound WhatsApp voice
 // calls with browser audio. It wraps github.com/purpshell/meowcaller (an unofficial
 // re-implementation of the WhatsApp VoIP stack on top of whatsmeow) and bridges the
 // call's 16 kHz PCM to a browser over WebRTC (pion).
@@ -6,7 +6,7 @@
 // It is disabled unless config.WhatsappCallAudio is set: meowcaller installs a
 // reflection hook into whatsmeow's unexported node handlers, and an unofficial VoIP
 // client carries a real account-ban risk.
-package callaudio
+package livecall
 
 import (
 	"context"
@@ -73,7 +73,7 @@ func Attach(wa *whatsmeow.Client) {
 			}
 		}
 	})
-	logrus.Warn("callaudio: EXPERIMENTAL meowcaller VoIP client attached to a WhatsApp device")
+	logrus.Warn("livecall: EXPERIMENTAL meowcaller VoIP client attached to a WhatsApp device")
 }
 
 func callerFor(wa *whatsmeow.Client) (*meowcaller.Client, bool) {

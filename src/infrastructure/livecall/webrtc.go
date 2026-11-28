@@ -1,4 +1,4 @@
-package callaudio
+package livecall
 
 import (
 	"context"
@@ -81,7 +81,7 @@ func iceSettings() (webrtc.SettingEngine, error) {
 			}
 			udpMux = webrtc.NewICEUDPMux(nil, udp)
 			tcpMux = webrtc.NewICETCPMux(nil, tcp, 64)
-			logrus.Infof("callaudio: browser WebRTC media on udp/tcp port %d", port)
+			logrus.Infof("livecall: browser WebRTC media on udp/tcp port %d", port)
 		})
 		if muxErr != nil {
 			return se, muxErr
@@ -136,7 +136,7 @@ func newBrowserBridge(ctx context.Context, offerSDP string, mic *micSource) (*br
 		if remote.Kind() != webrtc.RTPCodecTypeAudio {
 			return
 		}
-		logrus.Infof("callaudio: browser audio track up (%s)", remote.Codec().MimeType)
+		logrus.Infof("livecall: browser audio track up (%s)", remote.Codec().MimeType)
 		dec := g722.NewDecoder(g722.Rate64000, 0)
 		pcm := make([]int16, 4096)
 		for {
@@ -161,7 +161,7 @@ func newBrowserBridge(ctx context.Context, offerSDP string, mic *micSource) (*br
 	})
 	pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
 		b.state.Store(s.String())
-		logrus.Infof("callaudio: browser WebRTC state %s", s)
+		logrus.Infof("livecall: browser WebRTC state %s", s)
 	})
 
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offerSDP}); err != nil {
