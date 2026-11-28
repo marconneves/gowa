@@ -87,7 +87,7 @@ async function connectAudio() {
   pc.onconnectionstatechange = () => log('webrtc', pc.connectionState);
   await pc.setLocalDescription(await pc.createOffer());
   await new Promise(res => { if (pc.iceGatheringState === 'complete') return res(); pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && res(); setTimeout(res, 3000); });
-  const ans = await api('POST', `/call/${callId}/webrtc`, { sdp: pc.localDescription.sdp });
+  const ans = await api('POST', `/call/${callId}/media`, { sdp: pc.localDescription.sdp });
   await pc.setRemoteDescription({ type: 'answer', sdp: ans.sdp });
   const codec = (ans.sdp.match(/a=rtpmap:\d+ ([^\r\n]+)/) || [])[1];
   log('codec navegador:', codec);

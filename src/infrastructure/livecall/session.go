@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,14 +21,18 @@ import (
 // own; WhatsApp clients ring for about 60 s (a live test was answered after 44.5 s).
 var RingTimeout = 60 * time.Second
 
+// endedRetention keeps ended sessions in memory for GET /call/:id; older ones are read
+// back from chat storage.
+const endedRetention = time.Hour
+
 var (
-	ErrDisabled    = errors.New("call audio is disabled (set WHATSAPP_CALL_AUDIO=true and restart)")
+	ErrDisabled    = errors.New("calls are disabled (set WHATSAPP_CALL_AUDIO=true and restart)")
 	ErrNotAttached = errors.New("this device has no call client; restart GoWA with WHATSAPP_CALL_AUDIO=true so it is attached before connecting")
 	ErrNotLoggedIn = errors.New("device is not connected and logged in")
 	ErrBusy        = errors.New("device already has an active call")
 	ErrNotFound    = errors.New("call not found")
 	ErrEnded       = errors.New("call already ended")
-	ErrHasBrowser  = errors.New("call already has a browser audio connection")
+	ErrHasBrowser  = errors.New("call already has a browser media connection")
 )
 
 // Call states published in call.state webhooks and GET /call/:id.
@@ -40,12 +45,39 @@ const (
 	StateEnded    = "ended"
 )
 
+// StartOptions controls an outbound call.
+type StartOptions struct {
+	// Video places a WhatsApp video call. The browser must then offer a camera track.
+	Video bool
+}
+
+// RecordStore persists a call's current state (chat history / call logs). It is
+// injected by the whatsapp package, which owns chat storage.
+type RecordStore func(ctx context.Context, wa *whatsmeow.Client, snap *Snapshot)
+
+var recordStore RecordStore
+
+// SetRecordStore registers the call-record persistence hook.
+func SetRecordStore(fn RecordStore) {
+	registryMu.Lock()
+	recordStore = fn
+	registryMu.Unlock()
+}
+
+func getRecordStore() RecordStore {
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	return recordStore
+}
+
 // Session is one outbound call placed through this GoWA process.
 type Session struct {
 	mu         sync.Mutex
 	id         string
 	deviceID   string
 	to         string
+	chatJID    string
+	video      bool
 	state      string
 	reason     string
 	rawReason  string
@@ -55,7 +87,10 @@ type Session struct {
 	activeAt   time.Time
 	endedAt    time.Time
 	localEnd   bool
+	localVideo bool
+	peerVideo  bool
 
+	wa       *whatsmeow.Client
 	call     *meowcaller.Call
 	mic      *micSource
 	sink     *peerSink
@@ -63,6 +98,7 @@ type Session struct {
 	recPath  string
 	bridge   *browserBridge
 	finished chan struct{}
+	emitMu   sync.Mutex // keeps state records and webhooks in order
 }
 
 // Snapshot is the JSON view of a session.
@@ -70,7 +106,9 @@ type Snapshot struct {
 	CallID       string         `json:"call_id"`
 	DeviceID     string         `json:"device_id"`
 	To           string         `json:"to"`
+	ChatJID      string         `json:"chat_jid"`
 	Direction    string         `json:"direction"`
+	Video        bool           `json:"video"`
 	State        string         `json:"state"`
 	Reason       string         `json:"reason,omitempty"`
 	RawReason    string         `json:"raw_reason,omitempty"`
@@ -81,8 +119,11 @@ type Snapshot struct {
 	DurationSec  float64        `json:"duration_sec"`
 	RingSec      float64        `json:"ring_sec"`
 	Recording    bool           `json:"recording_available"`
-	BrowserState string         `json:"browser_state,omitempty"`
-	Stats        map[string]any `json:"stats"`
+	MediaState   string         `json:"media_state,omitempty"` // browser WebRTC connection state
+	LocalVideo   bool           `json:"local_video"`
+	PeerVideo    bool           `json:"peer_video"`
+	Live         bool           `json:"live"`
+	Stats        map[string]any `json:"stats,omitempty"`
 }
 
 var (
@@ -103,16 +144,32 @@ func RecordingPath(callID string) string {
 	return filepath.Join(RecordingsDir(), callID+".wav")
 }
 
-func deviceKey(wa *whatsmeow.Client) string {
+// DeviceKey is the storage device id (client.Store.ID.ToNonAD()).
+func DeviceKey(wa *whatsmeow.Client) string {
 	if wa != nil && wa.Store != nil && wa.Store.ID != nil {
 		return wa.Store.ID.ToNonAD().String()
 	}
 	return ""
 }
 
-// Start places an outbound 1:1 voice call from the device to phone. It returns as soon
-// as the offer is on the wire; progress arrives through call.state webhooks.
-func Start(ctx context.Context, wa *whatsmeow.Client, phone string) (*Snapshot, error) {
+// ChatJIDFor turns a phone number or JID into the chat JID used for storage.
+func ChatJIDFor(target string) string {
+	target = strings.TrimSpace(target)
+	if strings.Contains(target, "@") {
+		return strings.Replace(target, "@c.us", "@s.whatsapp.net", 1)
+	}
+	digits := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, target)
+	return digits + "@s.whatsapp.net"
+}
+
+// Start places an outbound 1:1 call from the device. It returns as soon as the offer is
+// on the wire; progress arrives through call.state webhooks and GET /call/:id.
+func Start(ctx context.Context, wa *whatsmeow.Client, target string, opts StartOptions) (*Snapshot, error) {
 	if !config.WhatsappCallAudio {
 		return nil, ErrDisabled
 	}
@@ -123,9 +180,10 @@ func Start(ctx context.Context, wa *whatsmeow.Client, phone string) (*Snapshot, 
 	if !wa.IsConnected() || !wa.IsLoggedIn() {
 		return nil, ErrNotLoggedIn
 	}
-	dev := deviceKey(wa)
+	dev := DeviceKey(wa)
 
 	sessionsMu.Lock()
+	pruneLocked()
 	if id, busy := activeByDev[dev]; busy {
 		sessionsMu.Unlock()
 		return nil, fmt.Errorf("%w (%s)", ErrBusy, id)
@@ -133,11 +191,14 @@ func Start(ctx context.Context, wa *whatsmeow.Client, phone string) (*Snapshot, 
 	activeByDev[dev] = "pending"
 	sessionsMu.Unlock()
 
-	s := &Session{deviceID: dev, to: phone, state: StateCalling, startedAt: time.Now(), finished: make(chan struct{})}
+	s := &Session{
+		deviceID: dev, to: target, chatJID: ChatJIDFor(target), video: opts.Video, localVideo: opts.Video,
+		state: StateCalling, startedAt: time.Now(), finished: make(chan struct{}), wa: wa,
+	}
 	s.mic = newMicSource(nil)
 	s.sink = &peerSink{}
 
-	call, err := caller.Call(ctx, phone)
+	call, err := caller.CallWithOptions(ctx, target, meowcaller.CallOptions{Video: opts.Video})
 	if err != nil {
 		sessionsMu.Lock()
 		delete(activeByDev, dev)
@@ -169,11 +230,43 @@ func Start(ctx context.Context, wa *whatsmeow.Client, phone string) (*Snapshot, 
 	call.OnStateChange(func(p meowcaller.CallPhase) { s.onPhase(p) })
 	call.OnPeerAccept(func() { s.transition(StateAccepted, func() { s.acceptedAt = time.Now() }) })
 	call.OnEnd(func(reason string) { s.onEnd(reason) })
+	call.OnVideoKeyframeRequest(func() { s.withBridge(func(b *browserBridge) { b.RequestKeyframe() }) })
+	call.OnVideoState(func(vs meowcaller.VideoState) { s.onPeerVideo(vs) })
 
-	logrus.Infof("livecall: outbound call %s from %s placed", s.id, dev)
+	logrus.Infof("livecall: outbound %s call %s from %s placed", kind(opts.Video), s.id, dev)
 	s.emit(StateCalling)
 	go s.ringWatchdog()
 	return s.Snapshot(), nil
+}
+
+func kind(video bool) string {
+	if video {
+		return "video"
+	}
+	return "voice"
+}
+
+func (s *Session) withBridge(fn func(*browserBridge)) {
+	s.mu.Lock()
+	b := s.bridge
+	s.mu.Unlock()
+	if b != nil {
+		fn(b)
+	}
+}
+
+func (s *Session) onPeerVideo(vs meowcaller.VideoState) {
+	s.mu.Lock()
+	s.peerVideo = vs.Active || vs.Upgrade
+	b := s.bridge
+	call := s.call
+	s.mu.Unlock()
+	// The peer asked to turn a voice call into video: accept when the browser can show it.
+	if vs.Upgrade && b.HasVideo() && call != nil {
+		if err := call.AcceptVideo(); err != nil {
+			logrus.Warnf("livecall: accept peer video %s: %v", s.id, err)
+		}
+	}
 }
 
 func (s *Session) onPhase(p meowcaller.CallPhase) {
@@ -187,6 +280,9 @@ func (s *Session) onPhase(p meowcaller.CallPhase) {
 				s.acceptedAt = s.activeAt
 			}
 		})
+		// WhatsApp drops video until an IDR; the browser's first one was likely sent
+		// before the callee answered.
+		s.withBridge(func(b *browserBridge) { b.RequestKeyframe() })
 	}
 }
 
@@ -239,6 +335,21 @@ func (s *Session) ringWatchdog() {
 	}
 }
 
+func endReason(raw string, answered bool) string {
+	switch {
+	case raw == "rejected":
+		return "rejected"
+	case raw == "hangup": // meowcaller reports "hangup" only for our own Hangup()
+		return "local_hangup"
+	case strings.HasPrefix(raw, "server:"), raw == "offer_failed":
+		return "failed"
+	case !answered:
+		return "remote_cancelled"
+	default:
+		return "remote_hangup"
+	}
+}
+
 func (s *Session) onEnd(raw string) {
 	s.mu.Lock()
 	if s.state == StateEnded {
@@ -248,18 +359,7 @@ func (s *Session) onEnd(raw string) {
 	s.endedAt = time.Now()
 	s.rawReason = raw
 	if s.reason == "" {
-		switch {
-		case raw == "rejected":
-			s.reason = "rejected"
-		case raw == "hangup": // meowcaller reports "hangup" only for our own Hangup()
-			s.reason = "local_hangup"
-		case len(raw) > 7 && raw[:7] == "server:":
-			s.reason = "failed"
-		case s.acceptedAt.IsZero():
-			s.reason = "remote_cancelled"
-		default:
-			s.reason = "remote_hangup"
-		}
+		s.reason = endReason(raw, !s.acceptedAt.IsZero())
 	}
 	rejected := s.reason == "rejected"
 	s.state = StateEnded
@@ -310,7 +410,45 @@ func End(callID string) (*Snapshot, error) {
 	return s.Snapshot(), nil
 }
 
-// ConnectBrowser answers a browser WebRTC offer for the call's audio.
+// SetVideo turns the operator's camera on or off. On a voice call, turning it on asks
+// the peer to upgrade to video.
+func SetVideo(callID string, enabled bool) (*Snapshot, error) {
+	s := Get(callID)
+	if s == nil {
+		return nil, ErrNotFound
+	}
+	s.mu.Lock()
+	if s.state == StateEnded {
+		s.mu.Unlock()
+		return s.Snapshot(), ErrEnded
+	}
+	call, wasVideo := s.call, s.video
+	s.mu.Unlock()
+
+	var err error
+	switch {
+	case enabled && !wasVideo:
+		err = call.StartVideo()
+	default:
+		err = call.SetVideoEnabled(enabled)
+	}
+	if err != nil {
+		return s.Snapshot(), fmt.Errorf("set video: %w", err)
+	}
+	s.mu.Lock()
+	s.localVideo = enabled
+	if enabled {
+		s.video = true
+	}
+	s.mu.Unlock()
+	if enabled {
+		s.withBridge(func(b *browserBridge) { b.RequestKeyframe() })
+	}
+	return s.Snapshot(), nil
+}
+
+// ConnectBrowser answers a browser WebRTC offer carrying the operator's microphone and,
+// for video, camera.
 func ConnectBrowser(ctx context.Context, callID, offerSDP string) (string, error) {
 	s := Get(callID)
 	if s == nil {
@@ -325,11 +463,18 @@ func ConnectBrowser(ctx context.Context, callID, offerSDP string) (string, error
 		s.mu.Unlock()
 		return "", ErrHasBrowser
 	}
+	call := s.call
 	s.mu.Unlock()
 
 	gctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	bridge, answer, err := newBrowserBridge(gctx, offerSDP, s.mic)
+	bridge, answer, err := newBrowserBridge(gctx, offerSDP, bridgeHooks{
+		mic: s.mic,
+		onVideo: func(au []byte, dur time.Duration) {
+			// Errors mean video media is not up yet (not answered / not upgraded).
+			_ = call.SendVideoWithDuration(au, dur)
+		},
+	})
 	if err != nil {
 		return "", err
 	}
@@ -342,14 +487,40 @@ func ConnectBrowser(ctx context.Context, callID, offerSDP string) (string, error
 	s.bridge = bridge
 	s.mu.Unlock()
 	s.sink.setBrowser(bridge.Send)
+	if bridge.HasVideo() {
+		call.ReceiveVideo(meowcaller.VideoSinkFunc(bridge.SendVideo))
+	}
 	return answer, nil
 }
 
-// Get returns a session by call id (sessions live in memory until restart).
+// Get returns a live or recently ended session by call id.
 func Get(callID string) *Session {
 	sessionsMu.Lock()
 	defer sessionsMu.Unlock()
 	return sessions[callID]
+}
+
+// Active returns the device's call in progress, if any.
+func Active(wa *whatsmeow.Client) *Session {
+	dev := DeviceKey(wa)
+	sessionsMu.Lock()
+	defer sessionsMu.Unlock()
+	if id, ok := activeByDev[dev]; ok {
+		return sessions[id]
+	}
+	return nil
+}
+
+func pruneLocked() {
+	cutoff := time.Now().Add(-endedRetention)
+	for id, s := range sessions {
+		s.mu.Lock()
+		old := s.state == StateEnded && s.endedAt.Before(cutoff)
+		s.mu.Unlock()
+		if old {
+			delete(sessions, id)
+		}
+	}
 }
 
 // DeviceID returns the storage device id that placed the call.
@@ -360,8 +531,9 @@ func (s *Session) Snapshot() *Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snap := &Snapshot{
-		CallID: s.id, DeviceID: s.deviceID, To: s.to, Direction: "outgoing",
-		State: s.state, Reason: s.reason, RawReason: s.rawReason, StartedAt: s.startedAt,
+		CallID: s.id, DeviceID: s.deviceID, To: s.to, ChatJID: s.chatJID, Direction: "outgoing",
+		Video: s.video, State: s.state, Reason: s.reason, RawReason: s.rawReason, StartedAt: s.startedAt,
+		LocalVideo: s.localVideo, PeerVideo: s.peerVideo, Live: s.state != StateEnded,
 		Stats: map[string]any{},
 	}
 	tp := func(t time.Time) *time.Time {
@@ -383,31 +555,61 @@ func (s *Session) Snapshot() *Snapshot {
 	}
 	snap.Recording = s.recPath != "" && s.state == StateEnded
 	if s.bridge != nil {
-		snap.BrowserState, _ = s.bridge.state.Load().(string)
+		snap.MediaState, _ = s.bridge.state.Load().(string)
 		snap.Stats["browser_rtp_in"] = s.bridge.rxPkts.Load()
 		snap.Stats["browser_frames_out"] = s.bridge.txFrames.Load()
+		if s.bridge.HasVideo() {
+			snap.Stats["video_units_to_whatsapp"] = s.bridge.rxVideoUnits.Load()
+			snap.Stats["video_units_to_browser"] = s.bridge.txVideoUnits.Load()
+		}
 	}
-	snap.Stats["mic_frames_sent"] = s.mic.sent.Load()
-	snap.Stats["mic_frames_silent"] = s.mic.silent.Load()
-	snap.Stats["mic_underruns"] = s.mic.underrun.Load()
-	snap.Stats["mic_dropped_ms"] = s.mic.dropped.Load() * 1000 / sampleRate
-	snap.Stats["mic_buffered_ms"] = s.mic.Buffered() * 1000 / sampleRate
-	snap.Stats["peer_frames_in"] = s.sink.frames.Load()
+	if s.mic != nil {
+		snap.Stats["mic_frames_sent"] = s.mic.sent.Load()
+		snap.Stats["mic_frames_silent"] = s.mic.silent.Load()
+		snap.Stats["mic_underruns"] = s.mic.underrun.Load()
+		snap.Stats["mic_dropped_ms"] = s.mic.dropped.Load() * 1000 / sampleRate
+		snap.Stats["mic_buffered_ms"] = s.mic.Buffered() * 1000 / sampleRate
+	}
+	if s.sink != nil {
+		snap.Stats["peer_frames_in"] = s.sink.frames.Load()
+	}
 	return snap
 }
 
 func round1(v float64) float64 { return float64(int64(v*10+0.5)) / 10 }
 
+// emit persists the call record and forwards a call.state webhook, in order.
 func (s *Session) emit(state string) {
+	s.emitMu.Lock()
+	defer s.emitMu.Unlock()
+	snap := s.Snapshot()
+	if store := getRecordStore(); store != nil && s.wa != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		store(ctx, s.wa, snap)
+		cancel()
+	}
 	fwd := getForwarder()
 	if fwd == nil {
 		return
 	}
-	snap := s.Snapshot()
+	body := WebhookBody(snap, state)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := fwd(ctx, body, "call.state"); err != nil {
+			logrus.Errorf("livecall: forward call.state %s: %v", state, err)
+		}
+	}()
+}
+
+// WebhookBody builds the call.state webhook envelope.
+func WebhookBody(snap *Snapshot, state string) map[string]any {
 	payload := map[string]any{
 		"call_id":      snap.CallID,
 		"to":           snap.To,
+		"chat_jid":     snap.ChatJID,
 		"direction":    snap.Direction,
+		"video":        snap.Video,
 		"state":        state,
 		"started_at":   snap.StartedAt.Format(time.RFC3339),
 		"duration_sec": snap.DurationSec,
@@ -424,17 +626,10 @@ func (s *Session) emit(state string) {
 		}
 		payload["recording_available"] = snap.Recording
 	}
-	body := map[string]any{
+	return map[string]any{
 		"event":     "call.state",
 		"timestamp": time.Now().Format(time.RFC3339),
 		"device_id": snap.DeviceID,
 		"payload":   payload,
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := fwd(ctx, body, "call.state"); err != nil {
-			logrus.Errorf("livecall: forward call.state %s: %v", state, err)
-		}
-	}()
 }

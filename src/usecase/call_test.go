@@ -10,6 +10,7 @@ import (
 	domainCall "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/call"
 	domainChatStorage "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/chatstorage"
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/infrastructure/chatstorage"
+	"github.com/aldinokemal/go-whatsapp-web-multidevice/infrastructure/livecall"
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/infrastructure/whatsapp"
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/pkg/sqlite"
 	"github.com/stretchr/testify/require"
@@ -85,4 +86,53 @@ func TestListCallLogsNormalizesChatFilter(t *testing.T) {
 			require.Equal(t, tc.want, ids)
 		})
 	}
+}
+
+func TestOutgoingCallRecordRoundTrip(t *testing.T) {
+	db, err := sql.Open(sqlite.DriverName, filepath.Join(t.TempDir(), "calls.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	repo := chatstorage.NewStorageRepository(db)
+	require.NoError(t, repo.InitializeSchema())
+
+	own := types.NewADJID("628999", 0, 3)
+	client := &whatsmeow.Client{Store: &store.Device{ID: &own, LIDs: callLogsLIDs{}}}
+	ctx := whatsapp.ContextWithDevice(t.Context(), whatsapp.NewDeviceInstance("slot-a", client, nil))
+	service := NewCallService(repo)
+
+	started := time.Unix(1_800_000_000, 0).UTC()
+	snap := &livecall.Snapshot{
+		CallID: "ABC123", DeviceID: own.ToNonAD().String(), To: "628123", ChatJID: "628123@s.whatsapp.net",
+		Direction: "outgoing", Video: true, State: livecall.StateRinging, StartedAt: started,
+	}
+	whatsapp.StoreOutgoingCallRecord(ctx, repo, client, snap)
+	accepted, ended := started.Add(5*time.Second), started.Add(47*time.Second)
+	snap.State, snap.Reason, snap.AcceptedAt, snap.EndedAt = livecall.StateEnded, "remote_hangup", &accepted, &ended
+	snap.DurationSec, snap.RingSec, snap.Recording = 42, 5, true
+	whatsapp.StoreOutgoingCallRecord(ctx, repo, client, snap) // upsert, not a second row
+
+	logs, err := service.ListCallLogs(ctx, domainCall.ListCallLogsRequest{ChatJID: "628123@s.whatsapp.net"})
+	require.NoError(t, err)
+	require.Equal(t, 1, logs.Pagination.Total)
+	row := logs.Data[0]
+	require.True(t, row.IsFromMe)
+	require.Equal(t, "outgoing", row.CallMetadata.Direction)
+	require.Equal(t, "remote_hangup", row.CallMetadata.Reason)
+	require.InDelta(t, 42, row.CallMetadata.DurationSec, 0.01)
+	require.True(t, row.CallMetadata.Video)
+
+	info, err := service.GetCall(ctx, "ABC123")
+	require.NoError(t, err)
+	require.False(t, info.Live)
+	require.Equal(t, livecall.StateEnded, info.State)
+	require.Equal(t, "628123@s.whatsapp.net", info.ChatJID)
+	require.NotNil(t, info.EndedAt)
+	require.True(t, ended.Equal(*info.EndedAt))
+
+	// Another device cannot read it.
+	other := types.NewADJID("628555", 0, 3)
+	otherCtx := whatsapp.ContextWithDevice(t.Context(), whatsapp.NewDeviceInstance("slot-b",
+		&whatsmeow.Client{Store: &store.Device{ID: &other, LIDs: callLogsLIDs{}}}, nil))
+	_, err = service.GetCall(otherCtx, "ABC123")
+	require.ErrorIs(t, err, livecall.ErrNotFound)
 }

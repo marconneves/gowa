@@ -45,3 +45,14 @@ func ValidateListCallLogs(ctx context.Context, request *domainCall.ListCallLogsR
 
 	return nil
 }
+
+func ValidateStartCall(ctx context.Context, request *domainCall.StartCallRequest) error {
+	request.Phone = strings.TrimSpace(request.Phone)
+	err := validation.ValidateStructWithContext(ctx, request,
+		validation.Field(&request.Phone, validation.Required, validation.Length(5, 64)),
+	)
+	if err != nil {
+		return pkgError.ValidationError(err.Error())
+	}
+	return nil
+}

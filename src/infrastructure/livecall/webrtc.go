@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,29 +13,64 @@ import (
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/config"
 	"github.com/gotranspile/g722"
 	"github.com/pion/ice/v4"
+	"github.com/pion/interceptor"
+	"github.com/pion/rtcp"
+	"github.com/pion/rtp/codecs"
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
+	"github.com/pion/webrtc/v4/pkg/media/samplebuilder"
 	"github.com/sirupsen/logrus"
 )
 
-// browserBridge is one WebRTC peer connection between the seller's browser and the
-// call. The browser leg uses G.722: it is wideband 16 kHz like WhatsApp's MLow, every
-// mainstream browser supports it, and it has a pure-Go codec (no libopus/CGO). Opus on
-// the browser leg is a later upgrade once an Opus encoder is available in the build.
+// browserBridge is one WebRTC peer connection between the operator's browser and the
+// call.
+//
+// Audio uses G.722 on the browser leg: wideband 16 kHz like WhatsApp's MLow, supported
+// by every mainstream browser, with a pure-Go codec (no libopus/CGO). meowcaller
+// transcodes MLow <-> 16 kHz PCM.
+//
+// Video is H.264 end to end: meowcaller carries encoded access units and never touches
+// pixels, so browser RTP is depacketized into Annex-B access units for WhatsApp, and
+// WhatsApp access units are packetized back for the browser. No transcoding.
 type browserBridge struct {
-	pc       *webrtc.PeerConnection
-	track    *webrtc.TrackLocalStaticSample
-	encMu    sync.Mutex
-	enc      *g722.Encoder
-	pcmBuf   []int16
-	outBuf   []byte
-	closed   atomic.Bool
-	rxPkts   atomic.Uint64
-	txFrames atomic.Uint64
-	state    atomic.Value // webrtc.PeerConnectionState string
+	pc         *webrtc.PeerConnection
+	audioTrack *webrtc.TrackLocalStaticSample
+	videoTrack *webrtc.TrackLocalStaticSample
+
+	encMu  sync.Mutex
+	enc    *g722.Encoder
+	pcmBuf []int16
+	outBuf []byte
+
+	videoMu       sync.Mutex
+	lastVideoOut  time.Time
+	remoteVideoSS atomic.Uint32 // browser camera SSRC, for PLI
+
+	closed       atomic.Bool
+	rxPkts       atomic.Uint64
+	txFrames     atomic.Uint64
+	rxVideoUnits atomic.Uint64
+	txVideoUnits atomic.Uint64
+	state        atomic.Value // webrtc.PeerConnectionState string
 }
 
-const g722FrameDur = 20 * time.Millisecond
+// bridgeHooks connects the bridge to the call.
+type bridgeHooks struct {
+	mic *micSource
+	// onVideo receives each Annex-B access unit from the browser camera.
+	onVideo func(accessUnit []byte, duration time.Duration)
+}
+
+const (
+	g722FrameDur  = 20 * time.Millisecond
+	h264FmtpLine  = "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"
+	h264ClockRate = 90000
+)
+
+var h264Capability = webrtc.RTPCodecCapability{
+	MimeType: webrtc.MimeTypeH264, ClockRate: h264ClockRate, SDPFmtpLine: h264FmtpLine,
+	RTCPFeedback: []webrtc.RTCPFeedback{{Type: "nack"}, {Type: "nack", Parameter: "pli"}, {Type: "ccm", Parameter: "fir"}},
+}
 
 func newWebRTCAPI() (*webrtc.API, error) {
 	me := &webrtc.MediaEngine{}
@@ -44,11 +80,18 @@ func newWebRTCAPI() (*webrtc.API, error) {
 	}, webrtc.RTPCodecTypeAudio); err != nil {
 		return nil, err
 	}
+	if err := me.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: h264Capability, PayloadType: 102}, webrtc.RTPCodecTypeVideo); err != nil {
+		return nil, err
+	}
+	ir := &interceptor.Registry{}
+	if err := webrtc.RegisterDefaultInterceptors(me, ir); err != nil {
+		return nil, err
+	}
 	se, err := iceSettings()
 	if err != nil {
 		return nil, err
 	}
-	return webrtc.NewAPI(webrtc.WithMediaEngine(me), webrtc.WithSettingEngine(se)), nil
+	return webrtc.NewAPI(webrtc.WithMediaEngine(me), webrtc.WithInterceptorRegistry(ir), webrtc.WithSettingEngine(se)), nil
 }
 
 var (
@@ -93,11 +136,15 @@ func iceSettings() (webrtc.SettingEngine, error) {
 	return se, nil
 }
 
-// newBrowserBridge answers the browser's SDP offer. Browser audio is decoded to 16 kHz
-// PCM and pushed into mic; peer audio is encoded and sent back through the returned
-// bridge's Send. The answer is returned only after ICE gathering completes, so the
-// browser needs no trickle-ICE channel.
-func newBrowserBridge(ctx context.Context, offerSDP string, mic *micSource) (*browserBridge, string, error) {
+// offerHasVideo reports whether the browser offered a video m-line.
+func offerHasVideo(sdp string) bool {
+	return strings.Contains(sdp, "\nm=video ") || strings.HasPrefix(sdp, "m=video ")
+}
+
+// newBrowserBridge answers the browser's SDP offer. The answer is returned only after
+// ICE gathering completes, so the browser needs no trickle-ICE channel. A video track
+// is negotiated only when the offer carries video.
+func newBrowserBridge(ctx context.Context, offerSDP string, hooks bridgeHooks) (*browserBridge, string, error) {
 	api, err := newWebRTCAPI()
 	if err != nil {
 		return nil, "", err
@@ -108,55 +155,17 @@ func newBrowserBridge(ctx context.Context, offerSDP string, mic *micSource) (*br
 	}
 	b := &browserBridge{pc: pc, enc: g722.NewEncoder(g722.Rate64000, 0)}
 	b.state.Store("new")
-
-	track, err := webrtc.NewTrackLocalStaticSample(
-		webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeG722, ClockRate: 8000, Channels: 1},
-		"whatsapp-peer", "gowa-call",
-	)
-	if err != nil {
+	fail := func(err error) (*browserBridge, string, error) {
 		pc.Close()
 		return nil, "", err
 	}
-	sender, err := pc.AddTrack(track)
-	if err != nil {
-		pc.Close()
-		return nil, "", err
-	}
-	b.track = track
-	go func() { // drain RTCP so the sender's interceptors keep running
-		buf := make([]byte, 1500)
-		for {
-			if _, _, err := sender.Read(buf); err != nil {
-				return
-			}
-		}
-	}()
 
 	pc.OnTrack(func(remote *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
-		if remote.Kind() != webrtc.RTPCodecTypeAudio {
-			return
-		}
-		logrus.Infof("livecall: browser audio track up (%s)", remote.Codec().MimeType)
-		dec := g722.NewDecoder(g722.Rate64000, 0)
-		pcm := make([]int16, 4096)
-		for {
-			pkt, _, err := remote.ReadRTP()
-			if err != nil {
-				return
-			}
-			b.rxPkts.Add(1)
-			if len(pkt.Payload) == 0 {
-				continue
-			}
-			if need := len(pkt.Payload) * 2; need > len(pcm) {
-				pcm = make([]int16, need)
-			}
-			n := dec.Decode(pcm, pkt.Payload)
-			samples := make([]float32, n)
-			for i := 0; i < n; i++ {
-				samples[i] = s16ToFloat(pcm[i])
-			}
-			mic.Push(samples)
+		switch remote.Kind() {
+		case webrtc.RTPCodecTypeAudio:
+			b.readAudio(remote, hooks.mic)
+		case webrtc.RTPCodecTypeVideo:
+			b.readVideo(remote, hooks.onVideo)
 		}
 	})
 	pc.OnConnectionStateChange(func(s webrtc.PeerConnectionState) {
@@ -165,29 +174,143 @@ func newBrowserBridge(ctx context.Context, offerSDP string, mic *micSource) (*br
 	})
 
 	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offerSDP}); err != nil {
-		pc.Close()
-		return nil, "", fmt.Errorf("set remote description: %w", err)
+		return fail(fmt.Errorf("set remote description: %w", err))
 	}
+	// Tracks added after the offer reuse the browser's transceivers (sendrecv).
+	audioTrack, err := webrtc.NewTrackLocalStaticSample(
+		webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeG722, ClockRate: 8000, Channels: 1},
+		"whatsapp-audio", "gowa-call",
+	)
+	if err != nil {
+		return fail(err)
+	}
+	if err := b.addTrack(audioTrack); err != nil {
+		return fail(err)
+	}
+	b.audioTrack = audioTrack
+	if offerHasVideo(offerSDP) {
+		videoTrack, err := webrtc.NewTrackLocalStaticSample(h264Capability, "whatsapp-video", "gowa-call")
+		if err != nil {
+			return fail(err)
+		}
+		if err := b.addTrack(videoTrack); err != nil {
+			return fail(err)
+		}
+		b.videoTrack = videoTrack
+	}
+
 	answer, err := pc.CreateAnswer(nil)
 	if err != nil {
-		pc.Close()
-		return nil, "", fmt.Errorf("create answer: %w", err)
+		return fail(fmt.Errorf("create answer: %w", err))
 	}
 	gathered := webrtc.GatheringCompletePromise(pc)
 	if err := pc.SetLocalDescription(answer); err != nil {
-		pc.Close()
-		return nil, "", fmt.Errorf("set local description: %w", err)
+		return fail(fmt.Errorf("set local description: %w", err))
 	}
 	select {
 	case <-gathered:
 	case <-ctx.Done():
-		pc.Close()
-		return nil, "", errors.New("ICE gathering timed out")
+		return fail(errors.New("ICE gathering timed out"))
 	}
 	return b, pc.LocalDescription().SDP, nil
 }
 
-// Send encodes one 60 ms 16 kHz frame of the lead's audio and writes it to the browser
+func (b *browserBridge) addTrack(track webrtc.TrackLocal) error {
+	sender, err := b.pc.AddTrack(track)
+	if err != nil {
+		return err
+	}
+	go func() { // drain RTCP so the sender's interceptors keep running
+		buf := make([]byte, 1500)
+		for {
+			if _, _, err := sender.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	return nil
+}
+
+func (b *browserBridge) readAudio(remote *webrtc.TrackRemote, mic *micSource) {
+	logrus.Infof("livecall: browser audio track up (%s)", remote.Codec().MimeType)
+	dec := g722.NewDecoder(g722.Rate64000, 0)
+	pcm := make([]int16, 4096)
+	for {
+		pkt, _, err := remote.ReadRTP()
+		if err != nil {
+			return
+		}
+		b.rxPkts.Add(1)
+		if len(pkt.Payload) == 0 || mic == nil {
+			continue
+		}
+		if need := len(pkt.Payload) * 2; need > len(pcm) {
+			pcm = make([]int16, need)
+		}
+		n := dec.Decode(pcm, pkt.Payload)
+		samples := make([]float32, n)
+		for i := 0; i < n; i++ {
+			samples[i] = s16ToFloat(pcm[i])
+		}
+		mic.Push(samples)
+	}
+}
+
+func (b *browserBridge) readVideo(remote *webrtc.TrackRemote, onVideo func([]byte, time.Duration)) {
+	logrus.Infof("livecall: browser video track up (%s)", remote.Codec().MimeType)
+	b.remoteVideoSS.Store(uint32(remote.SSRC()))
+	b.RequestKeyframe()
+	sb := samplebuilder.New(256, &codecs.H264Packet{}, h264ClockRate)
+	for {
+		pkt, _, err := remote.ReadRTP()
+		if err != nil {
+			return
+		}
+		sb.Push(pkt)
+		for s := sb.Pop(); s != nil; s = sb.Pop() {
+			b.rxVideoUnits.Add(1)
+			if onVideo != nil && len(s.Data) > 0 {
+				onVideo(s.Data, s.Duration)
+			}
+		}
+	}
+}
+
+// RequestKeyframe asks the browser encoder for an IDR (WhatsApp drops video until one).
+func (b *browserBridge) RequestKeyframe() {
+	if b == nil || b.closed.Load() {
+		return
+	}
+	if ssrc := b.remoteVideoSS.Load(); ssrc != 0 {
+		_ = b.pc.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: ssrc}})
+	}
+}
+
+// HasVideo reports whether video was negotiated with the browser.
+func (b *browserBridge) HasVideo() bool { return b != nil && b.videoTrack != nil }
+
+// SendVideo forwards one Annex-B access unit from WhatsApp to the browser.
+func (b *browserBridge) SendVideo(accessUnit []byte) {
+	if b == nil || b.closed.Load() || b.videoTrack == nil || len(accessUnit) == 0 {
+		return
+	}
+	b.videoMu.Lock()
+	now := time.Now()
+	dur := 33 * time.Millisecond
+	if !b.lastVideoOut.IsZero() {
+		if d := now.Sub(b.lastVideoOut); d > 0 && d < time.Second {
+			dur = d
+		}
+	}
+	b.lastVideoOut = now
+	b.videoMu.Unlock()
+	data := append([]byte(nil), accessUnit...)
+	if err := b.videoTrack.WriteSample(media.Sample{Data: data, Duration: dur}); err == nil {
+		b.txVideoUnits.Add(1)
+	}
+}
+
+// Send encodes one 60 ms 16 kHz frame of the peer's audio and writes it to the browser
 // as three 20 ms G.722 samples.
 func (b *browserBridge) Send(frame []float32) {
 	if b == nil || b.closed.Load() {
@@ -212,7 +335,7 @@ func (b *browserBridge) Send(frame []float32) {
 			end = len(out)
 		}
 		data := append([]byte(nil), out[off:end]...)
-		if err := b.track.WriteSample(media.Sample{Data: data, Duration: g722FrameDur}); err != nil {
+		if err := b.audioTrack.WriteSample(media.Sample{Data: data, Duration: g722FrameDur}); err != nil {
 			return
 		}
 	}

@@ -153,7 +153,7 @@ func TestBrowserBridgeLoopback(t *testing.T) {
 	mic := newMicSource(nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	bridge, answer, err := newBrowserBridge(ctx, browser.LocalDescription().SDP, mic)
+	bridge, answer, err := newBrowserBridge(ctx, browser.LocalDescription().SDP, bridgeHooks{mic: mic})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestAnnouncedICEIPs(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	bridge, answer, err := newBrowserBridge(ctx, browser.LocalDescription().SDP, newMicSource(nil))
+	bridge, answer, err := newBrowserBridge(ctx, browser.LocalDescription().SDP, bridgeHooks{mic: newMicSource(nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,5 +241,111 @@ func TestMarkRingingOnlyFromCalling(t *testing.T) {
 	s.markRinging()
 	if s.state != StateActive {
 		t.Fatalf("late preaccept moved an active call to %s", s.state)
+	}
+}
+
+// TestBrowserBridgeVideoLoopback checks the H.264 passthrough: camera RTP from the
+// browser comes out as Annex-B access units (what meowcaller sends to WhatsApp), and
+// access units from WhatsApp reach the browser as RTP.
+func TestBrowserBridgeVideoLoopback(t *testing.T) {
+	api, err := newWebRTCAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser, err := api.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer browser.Close()
+	audio, _ := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeG722, ClockRate: 8000, Channels: 1}, "mic", "browser")
+	cam, _ := webrtc.NewTrackLocalStaticSample(h264Capability, "cam", "browser")
+	if _, err := browser.AddTrack(audio); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browser.AddTrack(cam); err != nil {
+		t.Fatal(err)
+	}
+	var fromWA atomic.Uint64
+	browser.OnTrack(func(tr *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		if tr.Kind() != webrtc.RTPCodecTypeVideo {
+			return
+		}
+		for {
+			if _, _, err := tr.ReadRTP(); err != nil {
+				return
+			}
+			fromWA.Add(1)
+		}
+	})
+	connected := make(chan struct{})
+	browser.OnConnectionStateChange(func(st webrtc.PeerConnectionState) {
+		if st == webrtc.PeerConnectionStateConnected {
+			close(connected)
+		}
+	})
+	offer, _ := browser.CreateOffer(nil)
+	gathered := webrtc.GatheringCompletePromise(browser)
+	_ = browser.SetLocalDescription(offer)
+	<-gathered
+
+	var idrUnits atomic.Uint64
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	bridge, answer, err := newBrowserBridge(ctx, browser.LocalDescription().SDP, bridgeHooks{
+		mic: newMicSource(nil),
+		onVideo: func(au []byte, _ time.Duration) {
+			if bytes.Contains(au, []byte{0, 0, 0, 1, 0x65}) || bytes.Contains(au, []byte{0, 0, 1, 0x65}) {
+				idrUnits.Add(1)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.Close()
+	if !bridge.HasVideo() {
+		t.Fatal("video was not negotiated")
+	}
+	if err := browser.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-connected:
+	case <-time.After(15 * time.Second):
+		t.Fatal("browser peer never connected")
+	}
+
+	sps := []byte{0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x1f, 0xda, 0x01, 0x40, 0x16, 0xe8}
+	pps := []byte{0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80}
+	idr := append([]byte{0, 0, 0, 1, 0x65, 0x88, 0x84}, bytes.Repeat([]byte{0x5a}, 3000)...) // forces FU-A
+	au := append(append(append([]byte{}, sps...), pps...), idr...)
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) && (idrUnits.Load() < 3 || fromWA.Load() < 10) {
+		_ = cam.WriteSample(media.Sample{Data: au, Duration: 33 * time.Millisecond})
+		bridge.SendVideo(au)
+		time.Sleep(33 * time.Millisecond)
+	}
+	if idrUnits.Load() < 3 {
+		t.Fatalf("browser camera did not come out as Annex-B IDR access units: %d", idrUnits.Load())
+	}
+	if fromWA.Load() < 10 {
+		t.Fatalf("WhatsApp video did not reach the browser: %d RTP packets", fromWA.Load())
+	}
+}
+
+func TestOfferHasVideo(t *testing.T) {
+	if !offerHasVideo("v=0\r\nm=audio 9 UDP\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\n") || offerHasVideo("v=0\r\nm=audio 9 UDP\r\n") {
+		t.Fatal("offerHasVideo mismatch")
+	}
+}
+
+func TestEndReason(t *testing.T) {
+	for raw, want := range map[string]string{"rejected": "rejected", "hangup": "local_hangup", "server:403": "failed", "offer_failed": "failed"} {
+		if got := endReason(raw, true); got != want {
+			t.Fatalf("%s: got %s want %s", raw, got, want)
+		}
+	}
+	if endReason("", false) != "remote_cancelled" || endReason("", true) != "remote_hangup" {
+		t.Fatal("unanswered/answered remote end mismatch")
 	}
 }
