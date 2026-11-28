@@ -71,6 +71,9 @@ var (
 	WhatsappWebhookAllDeviceReceipts           = false // Forward receipts from all linked devices, not only the primary device
 	WhatsappWebhookDeviceMergeGlobal           = false // Per-device webhook adds to the global WHATSAPP_WEBHOOK targets instead of replacing them
 	WhatsappAutoRejectCall                     = false // Auto-reject incoming calls
+	// WhatsappCallAudio enables the experimental outbound voice-call POC (meowcaller).
+	// It hooks whatsmeow internals, so it stays off unless explicitly enabled.
+	WhatsappCallAudio = false
 	WhatsappLogLevel                           = "ERROR"
 	WhatsappSettingMaxImageSize       int64    = 20000000  // 20MB
 	WhatsappSettingMaxFileSize        int64    = 50000000  // 50MB
