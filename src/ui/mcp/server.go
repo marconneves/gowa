@@ -3,6 +3,7 @@ package mcp
 import (
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/config"
 	domainApp "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/app"
+	domainCall "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/call"
 	domainChat "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/chat"
 	domainGroup "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/group"
 	domainLabel "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/label"
@@ -25,9 +26,10 @@ type Deps struct {
 	Message    domainMessage.IMessageUsecase
 	Group      domainGroup.IGroupUsecase
 	Newsletter domainNewsletter.INewsletterUsecase
+	Call       domainCall.ICallUsecase
 }
 
-// NewServer builds the MCPServer with the consolidated tools registered (whatsapp_label when a label usecase is given).
+// NewServer builds the MCPServer with the consolidated tools registered (whatsapp_label / whatsapp_call when their usecases are given).
 func NewServer(deps Deps, resolver deviceResolver) *server.MCPServer {
 	s := server.NewMCPServer(
 		"WhatsApp Web Multidevice MCP Server",
@@ -48,6 +50,9 @@ func NewServer(deps Deps, resolver deviceResolver) *server.MCPServer {
 	InitMcpUser(deps.User, resolver).AddUserTools(s)
 	if deps.Label != nil {
 		InitMcpLabel(deps.Label, deps.User, resolver).AddLabelTools(s)
+	}
+	if deps.Call != nil {
+		InitMcpCall(deps.Call, resolver).AddCallTools(s)
 	}
 	return s
 }

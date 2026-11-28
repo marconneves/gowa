@@ -208,6 +208,7 @@ func restServer(_ *cobra.Command, _ []string) {
 			Message:    messageUsecase,
 			Group:      groupUsecase,
 			Newsletter: newsletterUsecase,
+			Call:       callUsecase,
 		})
 	}
 
