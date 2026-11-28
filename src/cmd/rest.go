@@ -254,7 +254,11 @@ func restServer(_ *cobra.Command, _ []string) {
 	// the chat storage DB connection.
 	listenErr := make(chan error, 1)
 	go func() {
-		listenErr <- app.Listen(config.AppHost+":"+config.AppPort, fiber.ListenConfig{ListenerNetwork: "tcp"})
+		listenErr <- app.Listen(config.AppHost+":"+config.AppPort, fiber.ListenConfig{
+			ListenerNetwork: "tcp",
+			CertFile:        config.AppTLSCertFile,
+			CertKeyFile:     config.AppTLSKeyFile,
+		})
 	}()
 
 	sigCh := make(chan os.Signal, 1)

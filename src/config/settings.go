@@ -75,6 +75,16 @@ var (
 	// WhatsappCallAudio enables the experimental outbound voice-call POC (meowcaller).
 	// It hooks whatsmeow internals, so it stays off unless explicitly enabled.
 	WhatsappCallAudio = false
+	// WhatsappCallAudioICEIPs are the IPs announced to the browser as WebRTC host
+	// candidates (e.g. a LAN/VPN address that is not a local interface).
+	WhatsappCallAudioICEIPs []string
+	// WhatsappCallAudioICEPort, when > 0, serves all browser WebRTC media on this one
+	// UDP and TCP port instead of random UDP ports, so it can be forwarded/firewalled.
+	WhatsappCallAudioICEPort = 0
+	// AppTLSCertFile/AppTLSKeyFile serve HTTPS directly (browsers only expose the
+	// microphone on https or localhost).
+	AppTLSCertFile = ""
+	AppTLSKeyFile  = ""
 	WhatsappLogLevel                           = "ERROR"
 	WhatsappSettingMaxImageSize       int64    = 20000000  // 20MB
 	WhatsappSettingMaxFileSize        int64    = 50000000  // 50MB
