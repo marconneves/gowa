@@ -1,8 +1,10 @@
 name: Fork Image
 
 # Publishes the fork's image to ghcr.io/marconneves/gowa.
-# Tags follow the upstream version plus a fork suffix, e.g. v9.11.0-cg.1;
-# keep src/config/settings.go AppVersion equal to the tag.
+# Tags follow the upstream version plus a fork suffix, e.g. v9.11.0-cg.1.
+# The image tag comes from the git tag only: src/config/settings.go AppVersion
+# stays the upstream version (v9.11.0), because it is shown in the phone's
+# linked-device name and in /app/info.
 on:
   push:
     tags:
