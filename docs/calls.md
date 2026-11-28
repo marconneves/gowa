@@ -19,7 +19,8 @@ places live WhatsApp voice and video calls whose audio and video run in a browse
 | Talk through a browser (microphone, speaker, camera) | ❌ | ✅ (WebRTC, `POST /call/{id}/media`) |
 | State webhook with duration and result (`call.state`) | ❌ | ✅ |
 | Recording (stereo WAV, both sides) | ❌ | ✅ (`GET /call/{id}/recording`) |
-| Answer incoming calls, group calls | ❌ | ❌ (not exposed) |
+| Answer or decline incoming 1:1 calls from a browser | ❌ | ✅ (`POST /call/{id}/answer`, `POST /call/{id}/reject`) |
+| Group calls | ❌ | ❌ (not exposed) |
 
 ## How it works
 
@@ -50,8 +51,18 @@ sequenceDiagram
   implemented by the library yet.
 - **Video** is H.264 end to end: GOWA depacketizes the browser's RTP into Annex-B access units for WhatsApp and the other
   way round, without transcoding. When WhatsApp asks for a keyframe, GOWA asks the browser (PLI).
-- **One live call per device.** A second `POST /call/start` answers `409 DEVICE_BUSY`.
-- A call nobody answers ends after **60 s** (`no_answer`).
+- **One live call per device.** A second `POST /call/start` answers `409 DEVICE_BUSY`; an incoming call that arrives
+  during another call is left to the phone (still reported by `call.offer`).
+- An outgoing call nobody answers ends after **60 s** (`no_answer`).
+
+### Incoming calls
+
+With `WHATSAPP_CALL_AUDIO` on, every incoming 1:1 call becomes a live call: `call.state` with `direction: incoming`,
+`state: ringing`, `from` (digits) and `from_lid`. Connect a browser with `POST /call/{id}/media` (before or after
+answering), then `POST /call/{id}/answer`, or decline with `POST /call/{id}/reject`. GOWA never declines on its own:
+a call nobody answers ends as `missed` (when the caller gives up, or after 60 s of ringing on our side) while the phone
+keeps ringing on the account's other devices. `WHATSAPP_AUTO_REJECT_CALL=true` keeps priority and rejects first.
+`call.offer` is still sent for every incoming call.
 
 ## Configuration
 
@@ -79,6 +90,8 @@ All routes are device scoped (`X-Device-Id`).
 | `GET /call/{call_id}` | Live state with media stats, or the stored record of an ended call (survives restarts) |
 | `POST /call/{call_id}/media` `{"sdp": "<offer>"}` | Connect a browser; returns `{"type":"answer","sdp":…}`. Gather ICE first (no trickle). A new offer replaces the previous browser |
 | `POST /call/{call_id}/video` `{"enabled": true}` | Camera on/off; on a voice call, asks the contact to switch to video |
+| `POST /call/{call_id}/answer` | Answer a ringing incoming call |
+| `POST /call/{call_id}/reject` | Decline a ringing incoming call |
 | `POST /call/{call_id}/end` | Hang up |
 | `GET /call/{call_id}/recording[?channels=mono]` | WAV after the call ends |
 | `GET /call/logs` | Incoming and outgoing calls, newest first |
@@ -98,12 +111,14 @@ const { results } = await post(`/call/${id}/media`, { sdp: pc.localDescription.s
 await pc.setRemoteDescription(results)
 ```
 
-Errors: `501 CALL_DISABLED`, `503 DEVICE_NOT_READY`, `409 DEVICE_BUSY`, `404 CALL_NOT_FOUND`, `409 CALL_STATE_CONFLICT`.
+Errors: `501 CALL_DISABLED`, `503 DEVICE_NOT_READY`, `409 DEVICE_BUSY`, `404 CALL_NOT_FOUND`, `409 CALL_STATE_CONFLICT`
+(also answering an outgoing or already answered call).
 
 ## Webhook
 
-`call.state`, one event per state (`calling`, `ringing`, `accepted`, `active`, `rejected`, `ended`) with `duration_sec`,
-`ring_sec`, `reason` and `recording_available`. See [webhook payload](./webhook-payload.md#live-call-state-callstate).
+`call.state`, one event per state (`calling`, `ringing`, `accepted`, `active`, `rejected`, `ended`) with `direction`,
+`to` (outgoing) or `from`/`from_lid` (incoming) as digits, `duration_sec`, `ring_sec`, `reason` and
+`recording_available`. See [webhook payload](./webhook-payload.md#live-call-state-callstate).
 Devices with a webhook event filter must include `call.state`.
 
 ## Recording
@@ -115,7 +130,8 @@ includes what was said while it rang. Recording a call without telling the other
 
 ## MCP
 
-`whatsapp_call` with `action`: `logs`, `reject`, `start`, `active`, `get`, `end`, `recording`. A call started over
+`whatsapp_call` with `action`: `logs`, `reject` (by `call_id` for a live ringing call), `start`, `answer`, `active`,
+`get`, `end`, `recording`. A call started over
 MCP rings with silence until someone joins it from a browser (the dashboard shows **Join with this browser**).
 
 ## Dashboard

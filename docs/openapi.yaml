@@ -3668,6 +3668,73 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorInternalServer'
 
+  /call/{call_id}/answer:
+    post:
+      operationId: answerCall
+      tags:
+        - call
+      summary: Answer a ringing incoming call
+      description: Connect a browser with POST /call/{call_id}/media before or after answering; until then the caller hears silence.
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+        - name: call_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallInfoResponse'
+        '404':
+          description: Call not found for this device (CALL_NOT_FOUND)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorNotFound'
+        '409':
+          description: Not a ringing incoming call, or already ended (CALL_STATE_CONFLICT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+
+  /call/{call_id}/reject:
+    post:
+      operationId: rejectLiveCall
+      tags:
+        - call
+      summary: Decline a ringing incoming call
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+        - name: call_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallInfoResponse'
+        '404':
+          description: Call not found for this device (CALL_NOT_FOUND)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorNotFound'
+        '409':
+          description: Not a ringing incoming call, or already ended (CALL_STATE_CONFLICT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+
   /call/{call_id}/video:
     post:
       operationId: setCallVideo
@@ -7796,11 +7863,11 @@ components:
             state:
               type: string
               enum: [calling, ringing, accepted, active, rejected, ended]
-              description: Outgoing calls only
+              description: Live calls (incoming calls answered or seen with WHATSAPP_CALL_AUDIO, and outgoing calls)
             reason:
               type: string
-              enum: [rejected, no_answer, local_hangup, remote_hangup, remote_cancelled, failed]
-              description: Outgoing calls only, once ended
+              enum: [rejected, no_answer, local_hangup, remote_hangup, remote_cancelled, failed, missed, rejected_elsewhere, answered_elsewhere]
+              description: Live calls, once ended
             accepted_at:
               type: string
               format: date-time
@@ -7832,6 +7899,14 @@ components:
         to:
           type: string
           example: '628987654321'
+          description: Outgoing calls - the dialled number (digits)
+        from:
+          type: string
+          example: '628987654321'
+          description: Incoming calls - the caller's number (digits); empty when its LID has no known number
+        from_lid:
+          type: string
+          example: '68556452577459@lid'
         direction:
           type: string
           enum: [outgoing, incoming]
@@ -7843,8 +7918,8 @@ components:
           description: calling (offer sent) → ringing (callee device rings) → accepted → active (media flowing) → ended
         reason:
           type: string
-          enum: [rejected, no_answer, local_hangup, remote_hangup, remote_cancelled, failed, interrupted]
-          description: Set once ended. no_answer after 60 s of ringing; interrupted when GoWA restarted mid-call.
+          enum: [rejected, no_answer, local_hangup, remote_hangup, remote_cancelled, failed, interrupted, missed, rejected_elsewhere, answered_elsewhere]
+          description: Set once ended. no_answer after 60 s of ringing (outgoing); missed for unanswered incoming calls; interrupted when GoWA restarted mid-call.
         started_at:
           type: string
           format: date-time
