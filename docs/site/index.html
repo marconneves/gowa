@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GOWA — LTV Max fork</title>
+  <meta name="description" content="Documentation of the LTV Max fork of GOWA (go-whatsapp-web-multidevice): REST API reference, WhatsApp Business labels, webhooks and the fork's image.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./">GOWA <span>· LTV Max fork</span></a>
+    <nav>
+      <a href="./" aria-current="page">Overview</a>
+      <a href="reference.html">API reference</a>
+      <a href="guide.html?doc=labels">Labels</a>
+      <a href="guide.html?doc=webhook-payload">Webhooks</a>
+      <a href="https://github.com/marconneves/gowa">GitHub</a>
+    </nav>
+  </header>
+
+  <main class="page">
+    <section class="hero">
+      <span class="pill">Fork LTV Max</span>
+      <h1>GOWA, the WhatsApp REST/MCP server, with what LTV Max needs</h1>
+      <p>This fork follows <a href="https://github.com/aldinokemal/go-whatsapp-web-multidevice">aldinokemal/go-whatsapp-web-multidevice</a>
+        and adds WhatsApp Business labels, correct media types on stored files, and its own image.</p>
+    </section>
+
+    <h2>What the fork adds</h2>
+    <ul>
+      <li><strong>WhatsApp Business labels</strong>: a per-device store, automatic sync after pairing, REST routes to create, edit,
+        delete and apply labels to chats and messages, the <code>whatsapp_label</code> MCP tool, and <code>label.edit</code> /
+        <code>label.association</code> webhooks with label name and color. <a href="guide.html?doc=labels">Labels guide</a>.</li>
+      <li><strong>Media types on <code>/statics</code></strong>: received audio, video and PDF keep their media type (still served as
+        attachments with <code>nosniff</code>), so API clients store them correctly.</li>
+      <li><strong>Own image</strong> for amd64 and arm64.</li>
+    </ul>
+
+    <h2>Image</h2>
+    <pre><code>docker pull ghcr.io/marconneves/gowa:v9.11.0-cg.1</code></pre>
+    <p>Tags follow <code>&lt;upstream version&gt;-cg.&lt;n&gt;</code>: <code>v9.11.0-cg.1</code> is upstream v9.11.0 plus the fork's
+      first release. <code>latest</code> follows the newest tag. The version reported by <code>/app/info</code> and shown in the
+      phone's linked-device name stays the upstream one (<code>v9.11.0</code>).</p>
+
+    <div class="callout">
+      <strong>Do not go back to a newer upstream image with a migrated database.</strong>
+      Chat-storage migrations are positional: once a fork image migrated a database, an upstream image newer than
+      v9.7.0 would skip its own new migrations. Rolling back to upstream <code>v9.7.0</code> is safe.
+    </div>
+
+    <h2>Documentation</h2>
+    <div class="cards">
+      <a class="card" href="reference.html"><strong>API reference</strong><small>Every REST route, generated from <code>docs/openapi.yaml</code>.</small></a>
+      <a class="card" href="guide.html?doc=labels"><strong>Labels</strong><small>Store, sync, REST/MCP writes, colors, limits.</small></a>
+      <a class="card" href="guide.html?doc=webhook-payload"><strong>Webhook payloads</strong><small>Events, fields and signing.</small></a>
+      <a class="card" href="guide.html?doc=chatwoot"><strong>Chatwoot</strong><small>Setup and routing modes.</small></a>
+      <a class="card" href="guide.html?doc=mcp-oauth"><strong>MCP OAuth</strong><small>Authenticating MCP clients.</small></a>
+      <a class="card" href="guide.html?doc=media-storage"><strong>Media storage</strong><small>Where media lives and for how long.</small></a>
+      <a class="card" href="guide.html?doc=interactive-messages"><strong>Interactive messages</strong><small>Buttons, location requests, carousels (experimental).</small></a>
+      <a class="card" href="guide.html?doc=neon"><strong>Neon</strong><small>PostgreSQL on Neon.</small></a>
+    </div>
+
+    <h2>Contributing</h2>
+    <p>How the fork tracks upstream (<code>upstream-main</code> mirror and sync PRs), where a task starts, migrations and
+      releases: <a href="https://github.com/marconneves/gowa/blob/main/CONTRIBUTING-FORK.md">CONTRIBUTING-FORK.md</a>.</p>
+
+    <footer>GOWA is MIT-licensed by its upstream authors. This site is built from <code>docs/</code> on the fork's <code>main</code>.</footer>
+  </main>
+</body>
+</html>

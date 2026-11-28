@@ -1333,7 +1333,7 @@ paths:
     get:
       operationId: userMyLabels
       tags:
-        - user
+        - label
       summary: Get list of labels and chat lists
       description: |
         Lists the labels of the device: WhatsApp Business labels and the chat lists of
@@ -1352,6 +1352,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MyListLabelsResponse'
+        '400':
+          description: Bad Request (no device selected, DEVICE_ID_REQUIRED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
         '500':
           description: Internal Server Error
           content:
@@ -1406,7 +1412,7 @@ paths:
     post:
       operationId: userMySyncLabels
       tags:
-        - user
+        - label
       summary: Rebuild the stored labels from WhatsApp
       description: |
         Fetches the `regular` app state collection, which carries labels, again from
@@ -1427,6 +1433,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MyListLabelsResponse'
+        '400':
+          description: Bad Request (no device selected, DEVICE_ID_REQUIRED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
         '500':
           description: Internal Server Error
           content:
@@ -1437,7 +1449,7 @@ paths:
     get:
       operationId: userMyLabelChats
       tags:
-        - user
+        - label
       summary: Get the chats of a label
       description: |
         Lists the chats that carry the label, sorted by `jid`. A chat stored under its

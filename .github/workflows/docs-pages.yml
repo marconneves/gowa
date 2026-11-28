@@ -1,0 +1,49 @@
+name: Docs Pages
+
+# Publishes docs/site (Scalar reference over docs/openapi.yaml + the guides in
+# docs/) to GitHub Pages: https://marconneves.github.io/gowa/
+# Needs Settings -> Pages -> Source: GitHub Actions.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - ".github/workflows/docs-pages.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.repository == 'marconneves/gowa'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Lint the OpenAPI contract
+        run: npx --yes @redocly/cli@2.78.0 lint docs/openapi.yaml --config docs/site/redocly.yaml
+      - name: Assemble the site
+        run: docs/site/build.sh _site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

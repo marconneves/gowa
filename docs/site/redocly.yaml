@@ -1,0 +1,4 @@
+extends:
+  - recommended
+# Errors fail the Pages build; the warnings below are pre-existing upstream style
+# findings and are reported only.
