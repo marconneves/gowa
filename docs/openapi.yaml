@@ -30,7 +30,7 @@ tags:
   - name: message
     description: Message manipulation (revoke/react/update).
   - name: call
-    description: Call management (reject incoming calls)
+    description: Calls - reject incoming calls, call logs, and live voice/video calls with browser media (WHATSAPP_CALL_AUDIO, experimental). See docs/calls.md.
   - name: chat
     description: Chat conversations and messaging
   - name: group
@@ -456,6 +456,9 @@ paths:
                       scheduled_sends:
                         type: boolean
                         description: Whether send endpoints accept schedule fields and the /send/schedules routes exist
+                      live_calls:
+                        type: boolean
+                        description: Live voice/video calls are enabled (WHATSAPP_CALL_AUDIO). Absent on servers without the feature.
         '500':
           description: Internal Server Error
           content:
@@ -3441,11 +3444,9 @@ paths:
         - call
       summary: Get list of call logs
       description: |
-        List the incoming calls recorded for the current device, newest first.
-
-        Calls are captured by the `call.offer` handler, so the log covers incoming calls that arrived
-        while the device was connected. Outgoing calls, call duration and answered/ended outcomes are
-        not tracked yet.
+        List the calls recorded for the current device, newest first: incoming calls captured by the
+        `call.offer` handler, and outgoing live calls (WHATSAPP_CALL_AUDIO) with their state, result,
+        duration and recording availability. Incoming answered/ended outcomes are not tracked.
       parameters:
         - $ref: '#/components/parameters/DeviceIdHeader'
         - name: limit
@@ -3488,6 +3489,333 @@ paths:
                 $ref: '#/components/schemas/ErrorUnauthorized'
         '500':
           description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorInternalServer'
+
+  /call/start:
+    post:
+      operationId: startCall
+      tags:
+        - call
+      summary: Place a live voice or video call (experimental)
+      description: |
+        Places an outbound 1:1 WhatsApp call from the device (WHATSAPP_CALL_AUDIO). Returns as soon as the
+        offer is sent; follow progress with `call.state` webhooks or GET /call/{call_id}. The call's audio
+        and video come from a browser: send its WebRTC offer to POST /call/{call_id}/media. A call that
+        nobody answers ends after 60 s (`no_answer`). One live call per device.
+
+        Unofficial WhatsApp VoIP client (meowcaller): may break when WhatsApp changes and carries a ban risk.
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone:
+                  type: string
+                  example: '628987654321'
+                  description: Number with country code, or a user JID
+                video:
+                  type: boolean
+                  default: false
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallInfoResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '409':
+          description: The device already has a live call (DEVICE_BUSY)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '501':
+          description: Live calls are disabled (CALL_DISABLED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorInternalServer'
+        '503':
+          description: Device not connected and logged in (DEVICE_NOT_READY)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorInternalServer'
+
+  /call/active:
+    get:
+      operationId: getActiveCall
+      tags:
+        - call
+      summary: The device's live call, if any
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+      responses:
+        '200':
+          description: OK (results is null when there is no live call)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallInfoResponse'
+
+  /call/{call_id}:
+    get:
+      operationId: getCall
+      tags:
+        - call
+      summary: Live call state, or the stored record of an ended outgoing call
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+        - name: call_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallInfoResponse'
+        '404':
+          description: Call not found for this device (CALL_NOT_FOUND)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorNotFound'
+        '409':
+          description: The call already ended (CALL_STATE_CONFLICT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '501':
+          description: Live calls are disabled (CALL_DISABLED) - set WHATSAPP_CALL_AUDIO=true and restart
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorInternalServer'
+
+  /call/{call_id}/end:
+    post:
+      operationId: endCall
+      tags:
+        - call
+      summary: Hang up a live call
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+        - name: call_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallInfoResponse'
+        '404':
+          description: Call not found for this device (CALL_NOT_FOUND)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorNotFound'
+        '409':
+          description: The call already ended (CALL_STATE_CONFLICT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '501':
+          description: Live calls are disabled (CALL_DISABLED) - set WHATSAPP_CALL_AUDIO=true and restart
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorInternalServer'
+
+  /call/{call_id}/video:
+    post:
+      operationId: setCallVideo
+      tags:
+        - call
+      summary: Turn the operator's camera on or off
+      description: On a voice call, turning the camera on asks the contact to switch to video.
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+        - name: call_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallInfoResponse'
+        '404':
+          description: Call not found for this device (CALL_NOT_FOUND)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorNotFound'
+        '409':
+          description: The call already ended (CALL_STATE_CONFLICT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '501':
+          description: Live calls are disabled (CALL_DISABLED) - set WHATSAPP_CALL_AUDIO=true and restart
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorInternalServer'
+
+  /call/{call_id}/media:
+    post:
+      operationId: connectCallMedia
+      tags:
+        - call
+      summary: Connect a browser's audio/video to the call (WebRTC)
+      description: |
+        Send the browser's SDP offer after ICE gathering completes (no trickle ICE); the answer comes back
+        complete. Audio is G.722, video H.264 (passed through to WhatsApp without transcoding). Always offer
+        a video transceiver so the camera can be switched on later without renegotiating. A new offer
+        replaces the previous browser connection (page reload, another tab).
+
+        For browsers outside the server's network set WHATSAPP_CALL_AUDIO_ICE_IPS (announced IPs) and
+        WHATSAPP_CALL_AUDIO_ICE_PORT (one UDP+TCP media port).
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+        - name: call_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sdp]
+              properties:
+                sdp:
+                  type: string
+                  description: SDP offer
+      responses:
+        '200':
+          description: SDP answer
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                    example: SUCCESS
+                  results:
+                    type: object
+                    properties:
+                      type:
+                        type: string
+                        example: answer
+                      sdp:
+                        type: string
+        '404':
+          description: Call not found for this device (CALL_NOT_FOUND)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorNotFound'
+        '409':
+          description: The call already ended (CALL_STATE_CONFLICT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '501':
+          description: Live calls are disabled (CALL_DISABLED) - set WHATSAPP_CALL_AUDIO=true and restart
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorInternalServer'
+
+  /call/{call_id}/recording:
+    get:
+      operationId: getCallRecording
+      tags:
+        - call
+      summary: Download a call recording (WAV)
+      description: |
+        16 kHz, 16-bit PCM WAV. Stereo by default (left = this device's operator, exactly what was sent to
+        WhatsApp; right = the contact). `channels=mono` returns a mono mix. Available after the call ends.
+        Recording starts when the call is placed, so the operator's channel includes what was said while
+        it rang.
+      parameters:
+        - $ref: '#/components/parameters/DeviceIdHeader'
+        - name: call_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: channels
+          in: query
+          schema:
+            type: string
+            enum: [stereo, mono]
+            default: stereo
+      responses:
+        '200':
+          description: WAV file
+          content:
+            audio/wav:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Call not found for this device (CALL_NOT_FOUND)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorNotFound'
+        '409':
+          description: The call already ended (CALL_STATE_CONFLICT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '501':
+          description: Live calls are disabled (CALL_DISABLED) - set WHATSAPP_CALL_AUDIO=true and restart
           content:
             application/json:
               schema:
@@ -7417,7 +7745,7 @@ components:
         is_from_me:
           type: boolean
           example: false
-          description: Always false today; only incoming calls are recorded
+          description: True for outgoing calls placed by this device
         call_metadata:
           type: object
           properties:
@@ -7441,6 +7769,107 @@ components:
               type: string
               example: '120363123456789@g.us'
               description: Group JID for group calls
+            direction:
+              type: string
+              enum: [incoming, outgoing]
+              description: Absent on rows recorded before outgoing calls existed (those are incoming)
+            video:
+              type: boolean
+            state:
+              type: string
+              enum: [calling, ringing, accepted, active, rejected, ended]
+              description: Outgoing calls only
+            reason:
+              type: string
+              enum: [rejected, no_answer, local_hangup, remote_hangup, remote_cancelled, failed]
+              description: Outgoing calls only, once ended
+            accepted_at:
+              type: string
+              format: date-time
+            ended_at:
+              type: string
+              format: date-time
+            duration_sec:
+              type: number
+              description: Talk time (from answer to end)
+            ring_sec:
+              type: number
+            recording_available:
+              type: boolean
+              description: GET /call/{call_id}/recording serves the WAV
+
+    CallInfo:
+      type: object
+      description: A live call, or a stored outgoing call record once it ended.
+      properties:
+        call_id:
+          type: string
+          example: 'E2DA5568E382E61BF6E43B61F4797FB5'
+        device_id:
+          type: string
+          example: '628123456789@s.whatsapp.net'
+        chat_jid:
+          type: string
+          example: '628987654321@s.whatsapp.net'
+        to:
+          type: string
+          example: '628987654321'
+        direction:
+          type: string
+          enum: [outgoing, incoming]
+        video:
+          type: boolean
+        state:
+          type: string
+          enum: [calling, ringing, accepted, active, rejected, ended]
+          description: calling (offer sent) → ringing (callee device rings) → accepted → active (media flowing) → ended
+        reason:
+          type: string
+          enum: [rejected, no_answer, local_hangup, remote_hangup, remote_cancelled, failed, interrupted]
+          description: Set once ended. no_answer after 60 s of ringing; interrupted when GoWA restarted mid-call.
+        started_at:
+          type: string
+          format: date-time
+        accepted_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+        duration_sec:
+          type: number
+          example: 19.8
+        ring_sec:
+          type: number
+          example: 44.5
+        recording_available:
+          type: boolean
+        live:
+          type: boolean
+          description: The call is in progress in this process
+        media_state:
+          type: string
+          description: Browser WebRTC connection state (new, connecting, connected, failed, closed)
+        local_video:
+          type: boolean
+        peer_video:
+          type: boolean
+        stats:
+          type: object
+          additionalProperties:
+            type: number
+          description: Media counters (browser_rtp_in, mic_underruns, peer_frames_in, video_units_to_whatsapp, ...)
+
+    CallInfoResponse:
+      type: object
+      properties:
+        code:
+          type: string
+          example: SUCCESS
+        message:
+          type: string
+        results:
+          $ref: '#/components/schemas/CallInfo'
 
     ChatListResponse:
       type: object

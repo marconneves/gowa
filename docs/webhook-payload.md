@@ -32,6 +32,7 @@ The following events can be received via webhook:
 | `newsletter.message` | Live counter updates of a subscribed newsletter         |
 | `newsletter.mute`    | Newsletter mute setting changed                         |
 | `call.offer`         | Incoming call received                                  |
+| `call.state`         | Live outgoing call progress (calling → ringing → accepted → active → ended); needs `WHATSAPP_CALL_AUDIO` |
 | `device.logged_out`  | The device was logged out, with WhatsApp's reason       |
 | `device.temporary_ban` | WhatsApp temporarily banned the account               |
 | `device.reachout_timelock` | WhatsApp restricted the account from starting new chats |
@@ -1202,6 +1203,45 @@ app.post('/webhook', async (req, res) => {
 3. When a `call.offer` event arrives, apply your business logic
 4. If the call should be rejected, call `POST /call/reject` with the values from the webhook payload
 5. The call is rejected on WhatsApp, and the caller sees a "declined" status
+
+### Live call state (`call.state`)
+
+Sent for outgoing live calls placed with `POST /call/start` (experimental, `WHATSAPP_CALL_AUDIO=true`; see
+[calls](./calls.md)). One event per state, in order: `calling` (offer sent), `ringing` (the contact's phone rings),
+`accepted`, `active` (media flowing), then `ended`. A declined call sends `rejected` right before `ended`.
+
+```json
+{
+  "event": "call.state",
+  "device_id": "628123456789@s.whatsapp.net",
+  "timestamp": "2026-11-28T17:34:35Z",
+  "payload": {
+    "call_id": "E2DA5568E382E61BF6E43B61F4797FB5",
+    "to": "628987654321",
+    "chat_jid": "628987654321@s.whatsapp.net",
+    "direction": "outgoing",
+    "video": false,
+    "state": "ended",
+    "started_at": "2026-11-28T17:33:31Z",
+    "accepted_at": "2026-11-28T17:34:16Z",
+    "ended_at": "2026-11-28T17:34:35Z",
+    "duration_sec": 19.8,
+    "ring_sec": 44.5,
+    "reason": "remote_hangup",
+    "raw_reason": "",
+    "recording_available": true
+  }
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `state` | `calling`, `ringing`, `accepted`, `active`, `rejected`, `ended` |
+| `reason` | On `rejected`/`ended`: `rejected`, `no_answer` (60 s of ringing), `local_hangup`, `remote_hangup`, `remote_cancelled`, `failed` |
+| `duration_sec` | Talk time from answer to now/end; `ring_sec` is the time until the answer (or the end) |
+| `recording_available` | On `ended`: `GET /call/{call_id}/recording` serves the WAV |
+
+The same state is stored as a call record (`GET /call/logs`, chat history with `media_type: "call"`).
 
 ## Device Events
 

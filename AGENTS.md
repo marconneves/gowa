@@ -41,6 +41,9 @@ enabled; both transports share the same device manager and usecases.
   authentication, use [the OAuth guide](docs/mcp-oauth.md).
 - Device lifecycle, events, JIDs, and presence: [WhatsApp infrastructure](src/infrastructure/whatsapp/AGENTS.md).
   For webhook payload changes, consult [the payload contract](docs/webhook-payload.md).
+- Live voice/video calls (meowcaller, browser WebRTC bridge, recordings): `src/infrastructure/livecall/`,
+  orchestration in `src/usecase/call_live.go`, and [the calls guide](docs/calls.md). Re-test calls after any
+  whatsmeow upgrade.
 - SQL queries, migrations, and cleanup: [chat storage](src/infrastructure/chatstorage/AGENTS.md).
 - Chatwoot routing, live sync, and history: [Chatwoot infrastructure](src/infrastructure/chatwoot/AGENTS.md).
   Setup or routing-mode changes: [configuration](docs/chatwoot.md).
