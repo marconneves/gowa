@@ -14,6 +14,7 @@
       <a href="./" aria-current="page">Overview</a>
       <a href="reference.html">API reference</a>
       <a href="guide.html?doc=labels">Labels</a>
+      <a href="guide.html?doc=calls">Calls</a>
       <a href="guide.html?doc=webhook-payload">Webhooks</a>
       <a href="https://github.com/marconneves/gowa">GitHub</a>
     </nav>
@@ -32,13 +33,17 @@
       <li><strong>WhatsApp Business labels</strong>: a per-device store, automatic sync after pairing, REST routes to create, edit,
         delete and apply labels to chats and messages, the <code>whatsapp_label</code> MCP tool, and <code>label.edit</code> /
         <code>label.association</code> webhooks with label name and color. <a href="guide.html?doc=labels">Labels guide</a>.</li>
+      <li><strong>Live calls (experimental, off by default)</strong>: with <code>WHATSAPP_CALL_AUDIO=true</code>, place WhatsApp
+        voice and video calls whose audio and video run in a browser over WebRTC, with <code>call.state</code> webhooks, stored
+        call history in both directions, stereo recordings and the <code>whatsapp_call</code> MCP tool. Unofficial VoIP client
+        (ban risk). <a href="guide.html?doc=calls">Calls guide</a>.</li>
       <li><strong>Media types on <code>/statics</code></strong>: received audio, video and PDF keep their media type (still served as
         attachments with <code>nosniff</code>), so API clients store them correctly.</li>
       <li><strong>Own image</strong> for amd64 and arm64.</li>
     </ul>
 
     <h2>Image</h2>
-    <pre><code>docker pull ghcr.io/marconneves/gowa:v9.11.0-cg.1</code></pre>
+    <pre><code>docker pull ghcr.io/marconneves/gowa:v9.11.0-cg.2</code></pre>
     <p>Tags follow <code>&lt;upstream version&gt;-cg.&lt;n&gt;</code>: <code>v9.11.0-cg.1</code> is upstream v9.11.0 plus the fork's
       first release. <code>latest</code> follows the newest tag. The version reported by <code>/app/info</code> and shown in the
       phone's linked-device name stays the upstream one (<code>v9.11.0</code>).</p>
@@ -53,6 +58,7 @@
     <div class="cards">
       <a class="card" href="reference.html"><strong>API reference</strong><small>Every REST route, generated from <code>docs/openapi.yaml</code>.</small></a>
       <a class="card" href="guide.html?doc=labels"><strong>Labels</strong><small>Store, sync, REST/MCP writes, colors, limits.</small></a>
+      <a class="card" href="guide.html?doc=calls"><strong>Calls</strong><small>Live voice/video calls with browser media (experimental).</small></a>
       <a class="card" href="guide.html?doc=webhook-payload"><strong>Webhook payloads</strong><small>Events, fields and signing.</small></a>
       <a class="card" href="guide.html?doc=chatwoot"><strong>Chatwoot</strong><small>Setup and routing modes.</small></a>
       <a class="card" href="guide.html?doc=mcp-oauth"><strong>MCP OAuth</strong><small>Authenticating MCP clients.</small></a>

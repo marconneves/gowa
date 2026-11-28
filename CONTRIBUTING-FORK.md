@@ -55,6 +55,20 @@ database records how many have run. Ours are appended after upstream's.
 - `AppVersion` in `src/config/settings.go` stays the upstream version: it is part of the linked-device name customers see.
 - The upstream release workflows are guarded to run only in the upstream repository.
 
+## Live calls
+
+Live voice/video calls (`WHATSAPP_CALL_AUDIO`, default **off**, also off in the image) live in
+`src/infrastructure/livecall/` and depend on `github.com/purpshell/meowcaller`, pinned at the last commit built on
+upstream whatsmeow. meowcaller reaches into whatsmeow's unexported `nodeHandlers`: **after every whatsmeow bump (sync PRs
+included) re-test a real call**. Guide: [docs/calls.md](docs/calls.md).
+
+## Dashboard (local test only)
+
+The image and the code keep `APP_UI_REPO=aldinokemal/gowa-ui` as the default. The call UI lives in an internal,
+unlicensed fork of the dashboard (`marconneves/gowa-ui`): it is **only for local testing**, never the default, never in
+the image or any workflow. `scripts/poc-lan.sh` serves a local build of it through `APP_UI_CACHE_DIR` with
+`APP_UI_AUTO_UPDATE=false`.
+
 ## Docs
 
 The docs site (`docs/site/`, published to GitHub Pages by `docs-pages.yml`) renders `docs/openapi.yaml` and the guides in

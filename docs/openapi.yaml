@@ -3583,6 +3583,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CallInfoResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorUnauthorized'
 
   /call/{call_id}:
     get:
