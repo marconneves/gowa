@@ -73,7 +73,11 @@ async function start() {
     render(snap);
     poll = setInterval(refresh, 1000);
     await connectAudio();
-  } catch (e) { log('erro:', e.message); cleanup(); }
+  } catch (e) {
+    log('erro:', e.message);
+    if (callId) { try { await api('POST', `/call/${callId}/end`); log('ligação encerrada por erro'); } catch (_) {} }
+    cleanup();
+  }
 }
 
 async function connectAudio() {
