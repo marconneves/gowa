@@ -17,8 +17,8 @@ import (
 )
 
 // RingTimeout ends an outbound call nobody answered. meowcaller has no timeout of its
-// own; WhatsApp clients ring for roughly 45-60 s.
-var RingTimeout = 45 * time.Second
+// own; WhatsApp clients ring for about 60 s (a live test was answered after 44.5 s).
+var RingTimeout = 60 * time.Second
 
 var (
 	ErrDisabled    = errors.New("call audio is disabled (set WHATSAPP_CALL_AUDIO=true and restart)")
@@ -179,7 +179,7 @@ func Start(ctx context.Context, wa *whatsmeow.Client, phone string) (*Snapshot, 
 func (s *Session) onPhase(p meowcaller.CallPhase) {
 	switch p {
 	case meowcaller.CallPhaseRinging:
-		s.transition(StateRinging, func() { s.ringingAt = time.Now() })
+		s.markRinging()
 	case meowcaller.CallPhaseActive:
 		s.transition(StateActive, func() {
 			s.activeAt = time.Now()
@@ -188,6 +188,20 @@ func (s *Session) onPhase(p meowcaller.CallPhase) {
 			}
 		})
 	}
+}
+
+// markRinging records the callee's device ringing (preaccept). It only applies while
+// the call is still calling, so a late preaccept cannot move an answered call back.
+func (s *Session) markRinging() {
+	s.mu.Lock()
+	if s.state != StateCalling {
+		s.mu.Unlock()
+		return
+	}
+	s.state = StateRinging
+	s.ringingAt = time.Now()
+	s.mu.Unlock()
+	s.emit(StateRinging)
 }
 
 // transition moves to state once (states never repeat) and emits a webhook.

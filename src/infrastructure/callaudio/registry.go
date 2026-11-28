@@ -18,6 +18,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/sirupsen/logrus"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/types/events"
 )
 
 // EventForwarder delivers a webhook payload (same envelope as the other GoWA events).
@@ -63,6 +64,15 @@ func Attach(wa *whatsmeow.Client) {
 	logger := zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr}).Level(level).With().
 		Timestamp().Str("module", "meowcaller").Logger()
 	callers[wa] = meowcaller.NewClient(wa, meowcaller.WithLogger(logger))
+	// meowcaller only reports Ringing while the call is still in Calling, but relay
+	// media usually starts before the callee's preaccept, so map preaccept ourselves.
+	wa.AddEventHandler(func(evt any) {
+		if pa, ok := evt.(*events.CallPreAccept); ok {
+			if s := Get(pa.CallID); s != nil {
+				s.markRinging()
+			}
+		}
+	})
 	logrus.Warn("callaudio: EXPERIMENTAL meowcaller VoIP client attached to a WhatsApp device")
 }
 

@@ -230,3 +230,16 @@ func TestAnnouncedICEIPs(t *testing.T) {
 		t.Fatalf("answer has no 10.1.0.1 host candidate:\n%s", answer)
 	}
 }
+
+func TestMarkRingingOnlyFromCalling(t *testing.T) {
+	s := &Session{state: StateCalling, mic: newMicSource(nil), sink: &peerSink{}, finished: make(chan struct{})}
+	s.markRinging()
+	if s.state != StateRinging || s.ringingAt.IsZero() {
+		t.Fatalf("calling -> ringing expected, got %s", s.state)
+	}
+	s.state = StateActive
+	s.markRinging()
+	if s.state != StateActive {
+		t.Fatalf("late preaccept moved an active call to %s", s.state)
+	}
+}
