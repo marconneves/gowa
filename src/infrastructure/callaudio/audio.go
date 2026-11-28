@@ -18,7 +18,7 @@ const (
 	// micPrefill is how much browser audio we buffer before feeding the call, and
 	// micMaxBuffered caps the buffer so latency cannot creep up when clocks drift.
 	micPrefill     = frameSamples + sampleRate/50 // 80 ms
-	micMaxBuffered = sampleRate * 3 / 10          // 300 ms
+	micMaxBuffered = sampleRate * 24 / 100        // 240 ms
 	micTrimTo      = sampleRate * 12 / 100        // 120 ms
 )
 
