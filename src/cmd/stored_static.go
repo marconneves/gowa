@@ -82,7 +82,15 @@ func serveStoredStatic(c fiber.Ctx) error {
 	} else {
 		// Never let a stored document execute as this origin. HTML, SVG,
 		// scripts, and unrecognized bytes are downloads.
-		c.Set(fiber.HeaderContentType, "application/octet-stream")
+		contentType := "application/octet-stream"
+		if passive, ok := passiveMediaType(info.Name(), header[:n]); ok {
+			// Fork: API clients (the CRM) read the media type of received
+			// audio, video and PDF from this header, as they did before
+			// upstream #924. These types cannot run script in this origin, and
+			// the response stays an attachment with nosniff.
+			contentType = passive
+		}
+		c.Set(fiber.HeaderContentType, contentType)
 		c.Set(fiber.HeaderContentDisposition, attachmentDisposition(info.Name()))
 	}
 	// fasthttp closes the stream after writing the response. A HEAD response
@@ -126,6 +134,40 @@ func inlineImageType(rel string, sniffed []byte) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// passiveMediaTypes maps the extensions of stored audio, video and PDF files to
+// their media type. The table is local because the runtime image has no
+// /etc/mime.types for mime.TypeByExtension to read.
+var passiveMediaTypes = map[string]string{
+	".ogg":  "audio/ogg",
+	".oga":  "audio/ogg",
+	".opus": "audio/ogg",
+	".mp3":  "audio/mpeg",
+	".m4a":  "audio/mp4",
+	".aac":  "audio/aac",
+	".amr":  "audio/amr",
+	".wav":  "audio/wav",
+	".mp4":  "video/mp4",
+	".3gp":  "video/3gpp",
+	".mov":  "video/quicktime",
+	".webm": "video/webm",
+	".mkv":  "video/x-matroska",
+	".pdf":  "application/pdf",
+}
+
+// passiveMediaType returns the media type of an audio, video or PDF file by
+// its extension, unless its bytes sniff as markup that a browser could run.
+func passiveMediaType(name string, sniffed []byte) (string, bool) {
+	mediaType, ok := passiveMediaTypes[strings.ToLower(filepath.Ext(name))]
+	if !ok {
+		return "", false
+	}
+	switch detected := sniffedMediaType(sniffed); {
+	case strings.HasPrefix(detected, "text/"), strings.Contains(detected, "xml"), strings.Contains(detected, "html"):
+		return "", false
+	}
+	return mediaType, true
 }
 
 func isImagePreviewPath(rel string) bool {

@@ -159,3 +159,39 @@ type httpResponse struct {
 	Header     interface{ Get(string) string }
 	Body       io.ReadCloser
 }
+
+// Received audio, video and PDF keep their media type (the CRM reads it from
+// this header) while staying attachments; markup under those names does not.
+func TestStoredPassiveMediaKeepsItsTypeAsAttachment(t *testing.T) {
+	root := t.TempDir()
+	prevRoot, prevBase := storedStaticRoot, config.AppBasePath
+	storedStaticRoot, config.AppBasePath = root, ""
+	t.Cleanup(func() { storedStaticRoot, config.AppBasePath = prevRoot, prevBase })
+
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "media"), 0o755))
+	ogg := append([]byte("OggS"), make([]byte, 60)...)
+	pdf := []byte("%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
+	mp4 := []byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2', 0, 0, 0, 0}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "media", "voice.ogg"), ogg, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "media", "doc.PDF"), pdf, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "media", "clip.mp4"), mp4, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "media", "evil.pdf"), []byte("<!DOCTYPE html><script>alert(1)</script>"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "media", "data.bin"), []byte{1, 2, 3}, 0o644))
+
+	app := fiber.New()
+	registerStoredStatic(app)
+
+	for path, want := range map[string]string{
+		"/statics/media/voice.ogg": "audio/ogg",
+		"/statics/media/doc.PDF":   "application/pdf",
+		"/statics/media/clip.mp4":  "video/mp4",
+		"/statics/media/evil.pdf":  "application/octet-stream",
+		"/statics/media/data.bin":  "application/octet-stream",
+	} {
+		resp := mustGet(t, app, path)
+		require.Equal(t, fiber.StatusOK, resp.StatusCode, path)
+		require.Equal(t, want, resp.Header.Get(fiber.HeaderContentType), path)
+		require.Contains(t, resp.Header.Get(fiber.HeaderContentDisposition), "attachment", path)
+		require.Equal(t, "nosniff", resp.Header.Get(fiber.HeaderXContentTypeOptions), path)
+	}
+}
