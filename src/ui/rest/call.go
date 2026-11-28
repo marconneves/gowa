@@ -16,6 +16,7 @@ func InitRestCall(app fiber.Router, service domainCall.ICallUsecase) Call {
 	rest := Call{Service: service}
 	app.Post("/call/reject", rest.RejectCall)
 	app.Get("/call/logs", rest.ListCallLogs)
+	registerCallAudioRoutes(app)
 	return rest
 }
 
