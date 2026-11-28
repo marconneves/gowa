@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>POC Ligação WhatsApp</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f7f9; --fg:#14171a; --card:#fff; --muted:#667; --ok:#1a7f37; --bad:#c62828; --acc:#25603e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111418; --fg:#e8eaed; --card:#1b1f24; --muted:#9aa; } }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width:560px; margin:24px auto; padding:0 16px; }
+  .card { background:var(--card); border-radius:12px; padding:16px; margin-bottom:12px; box-shadow:0 1px 3px #0002; }
+  h1 { font-size:18px; margin:0 0 4px; } p.warn { color:var(--muted); font-size:13px; margin:0 0 12px; }
+  input { width:100%; box-sizing:border-box; font-size:18px; padding:10px; border-radius:8px; border:1px solid #8886; background:transparent; color:inherit; }
+  .row { display:flex; gap:8px; margin-top:12px; }
+  button { flex:1; font-size:16px; padding:12px; border:0; border-radius:8px; cursor:pointer; color:#fff; background:var(--acc); }
+  button.end { background:var(--bad); } button.mute { background:#555; } button:disabled { opacity:.4; cursor:default; }
+  #state { font-size:22px; font-weight:600; } #timer { color:var(--muted); }
+  table { width:100%; font-size:13px; border-collapse:collapse; } td { padding:2px 0; } td:last-child { text-align:right; font-variant-numeric:tabular-nums; }
+  pre { font-size:12px; max-height:180px; overflow:auto; margin:0; white-space:pre-wrap; }
+  a { color:var(--acc); }
+</style>
+</head>
+<body>
+<main>
+  <div class="card">
+    <h1>POC: ligação de WhatsApp com áudio no navegador</h1>
+    <p class="warn">Experimental (meowcaller). Use só o número de teste. Cliente VoIP não oficial: há risco de banimento.</p>
+    <input id="phone" placeholder="Número com DDI, ex.: 5511999999999" inputmode="tel" autocomplete="off">
+    <div class="row">
+      <button id="call">Ligar</button>
+      <button id="mute" class="mute" disabled>Mudo</button>
+      <button id="end" class="end" disabled>Desligar</button>
+    </div>
+  </div>
+  <div class="card">
+    <div id="state">livre</div>
+    <div id="timer">&nbsp;</div>
+    <div id="rec"></div>
+  </div>
+  <div class="card">
+    <table id="stats"></table>
+  </div>
+  <div class="card"><pre id="log"></pre></div>
+  <audio id="remote" autoplay></audio>
+</main>
+<script>
+const qs = new URLSearchParams(location.search);
+const device = qs.get('device_id') || '';
+const base = location.pathname.replace(/\/call\/poc\/?$/, '');
+const $ = id => document.getElementById(id);
+let callId = null, pc = null, mic = null, muted = false, poll = null, statsTimer = null;
+
+function log(...a) { const t = new Date().toISOString().slice(11, 23); $('log').textContent = `${t} ${a.join(' ')}\n` + $('log').textContent; }
+async function api(method, path, body) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (device) headers['X-Device-Id'] = device;
+  const r = await fetch(base + path, { method, headers, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.message || r.status);
+  return j.results;
+}
+function setBusy(b) { $('call').disabled = b; $('end').disabled = !b; $('mute').disabled = !b; }
+
+async function start() {
+  const phone = $('phone').value.replace(/\D/g, '');
+  if (!phone) return;
+  setBusy(true); $('rec').textContent = '';
+  try {
+    mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    const snap = await api('POST', '/call/start', { phone });
+    callId = snap.call_id; log('ligação', callId, snap.state);
+    render(snap);
+    poll = setInterval(refresh, 1000);
+    await connectAudio();
+  } catch (e) { log('erro:', e.message); cleanup(); }
+}
+
+async function connectAudio() {
+  pc = new RTCPeerConnection();
+  mic.getTracks().forEach(t => pc.addTrack(t, mic));
+  pc.ontrack = ev => { $('remote').srcObject = ev.streams[0] || new MediaStream([ev.track]); log('áudio do lead conectado'); };
+  pc.onconnectionstatechange = () => log('webrtc', pc.connectionState);
+  await pc.setLocalDescription(await pc.createOffer());
+  await new Promise(res => { if (pc.iceGatheringState === 'complete') return res(); pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && res(); setTimeout(res, 3000); });
+  const ans = await api('POST', `/call/${callId}/webrtc`, { sdp: pc.localDescription.sdp });
+  await pc.setRemoteDescription({ type: 'answer', sdp: ans.sdp });
+  const codec = (ans.sdp.match(/a=rtpmap:\d+ ([^\r\n]+)/) || [])[1];
+  log('codec navegador:', codec);
+  statsTimer = setInterval(browserStats, 1000);
+}
+
+async function refresh() {
+  if (!callId) return;
+  try { const s = await api('GET', `/call/${callId}`); render(s); if (s.state === 'ended') finish(s); }
+  catch (e) { log('estado:', e.message); }
+}
+
+const labels = { calling: 'chamando…', ringing: 'tocando…', accepted: 'atendeu', active: 'em ligação', rejected: 'recusou', ended: 'encerrada' };
+function render(s) {
+  $('state').textContent = labels[s.state] || s.state;
+  $('timer').textContent = s.state === 'ended'
+    ? `motivo: ${s.reason || '-'} · duração ${s.duration_sec}s · toque ${s.ring_sec}s`
+    : (s.accepted_at ? `${s.duration_sec}s` : `tocando há ${s.ring_sec}s`);
+  serverStats = s.stats || {};
+}
+let serverStats = {}, browser = {};
+async function browserStats() {
+  if (!pc) return;
+  const r = await pc.getStats();
+  r.forEach(st => {
+    if (st.type === 'candidate-pair' && st.nominated && st.currentRoundTripTime !== undefined) browser.rtt_ms = Math.round(st.currentRoundTripTime * 1000);
+    if (st.type === 'inbound-rtp' && st.kind === 'audio') {
+      browser.jitter_ms = Math.round((st.jitter || 0) * 1000);
+      browser.lost = st.packetsLost;
+      if (st.jitterBufferEmittedCount) browser.jitter_buffer_ms = Math.round(st.jitterBufferDelay / st.jitterBufferEmittedCount * 1000);
+      browser.concealed_pct = st.totalSamplesReceived ? +(100 * (st.concealedSamples || 0) / st.totalSamplesReceived).toFixed(1) : 0;
+    }
+    if (st.type === 'media-source' && st.kind === 'audio' && st.audioLevel !== undefined) browser.mic_level = st.audioLevel.toFixed(3);
+  });
+  const rows = Object.entries({ ...prefix(browser, 'browser.'), ...prefix(serverStats, 'server.') });
+  $('stats').innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+}
+const prefix = (o, p) => Object.fromEntries(Object.entries(o).map(([k, v]) => [p + k, v]));
+
+function finish(s) {
+  if (s.recording_available) {
+    const dq = device ? `&device_id=${encodeURIComponent(device)}` : '';
+    $('rec').innerHTML = `Gravação: <a href="${base}/call/${s.call_id}/recording?channels=stereo${dq}">estéreo (vendedor/lead)</a> · <a href="${base}/call/${s.call_id}/recording?channels=mono${dq}">mono</a>`;
+  }
+  log('fim:', s.reason, `${s.duration_sec}s`);
+  cleanup();
+}
+function cleanup() {
+  clearInterval(poll); clearInterval(statsTimer); poll = statsTimer = null;
+  if (pc) pc.close(); pc = null;
+  if (mic) mic.getTracks().forEach(t => t.stop()); mic = null;
+  callId = null; muted = false; $('mute').textContent = 'Mudo'; setBusy(false);
+}
+
+$('call').onclick = start;
+$('end').onclick = async () => { if (!callId) return; try { finish(await api('POST', `/call/${callId}/end`)); } catch (e) { log('desligar:', e.message); } };
+$('mute').onclick = () => { if (!mic) return; muted = !muted; mic.getAudioTracks().forEach(t => t.enabled = !muted); $('mute').textContent = muted ? 'Ativar mic' : 'Mudo'; };
+</script>
+</body>
+</html>
