@@ -1,7 +1,6 @@
 package rest
 
 import (
-	_ "embed"
 	"errors"
 	"strings"
 
@@ -17,15 +16,11 @@ type Call struct {
 	Service domainCall.ICallUsecase
 }
 
-//go:embed call_poc.html
-var callPocHTML string
-
 func InitRestCall(app fiber.Router, service domainCall.ICallUsecase) Call {
 	rest := Call{Service: service}
 	app.Post("/call/reject", rest.RejectCall)
 	app.Get("/call/logs", rest.ListCallLogs)
 	// Live calls (WHATSAPP_CALL_AUDIO): static paths before /call/:call_id.
-	app.Get("/call/poc", rest.TestPage)
 	app.Get("/call/active", rest.ActiveCall)
 	app.Post("/call/start", rest.StartCall)
 	app.Get("/call/:call_id/recording", rest.CallRecording)
@@ -190,11 +185,4 @@ func (controller *Call) CallRecording(c fiber.Ctx) error {
 	}
 	c.Attachment(rec.Filename)
 	return c.SendFile(rec.Path)
-}
-
-// TestPage is the standalone call test page (temporary until the dashboard integration).
-func (controller *Call) TestPage(c fiber.Ctx) error {
-	c.Set("Cache-Control", "no-store")
-	c.Type("html", "utf-8")
-	return c.SendString(callPocHTML)
 }

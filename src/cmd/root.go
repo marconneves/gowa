@@ -206,6 +206,11 @@ func initEnvConfig() {
 	if envUIToken := viper.GetString("app_ui_github_token"); envUIToken != "" {
 		config.AppUIGithubToken = envUIToken
 	}
+	if envUICache := viper.GetString("app_ui_cache_dir"); envUICache != "" {
+		// Serve a dashboard build from another directory (e.g. a local test build
+		// with APP_UI_AUTO_UPDATE=false). Default: storages/ui.
+		config.PathUICache = envUICache
+	}
 	if envUIPin := viper.GetString("app_ui_asset_sha256"); envUIPin != "" {
 		config.AppUIAssetSHA256 = envUIPin
 	}

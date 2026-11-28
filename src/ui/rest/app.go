@@ -94,6 +94,8 @@ func AppInfo(c fiber.Ctx) error {
 			"max_image_size":   config.WhatsappSettingMaxImageSize,
 			"chatwoot_enabled": config.ChatwootEnabled,
 			"scheduled_sends":  true,
+			// Live voice/video calls with browser media (WHATSAPP_CALL_AUDIO).
+			"live_calls": config.WhatsappCallAudio,
 		},
 	})
 }
