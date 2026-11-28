@@ -93,7 +93,7 @@ func liveCallError(c fiber.Ctx, err error) error {
 		status, code = fiber.StatusConflict, "DEVICE_BUSY"
 	case errors.Is(err, livecall.ErrNotFound):
 		status, code = fiber.StatusNotFound, "CALL_NOT_FOUND"
-	case errors.Is(err, livecall.ErrEnded), errors.Is(err, livecall.ErrHasBrowser):
+	case errors.Is(err, livecall.ErrEnded):
 		status, code = fiber.StatusConflict, "CALL_STATE_CONFLICT"
 	}
 	if status == 0 {

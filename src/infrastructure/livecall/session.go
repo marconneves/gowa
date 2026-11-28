@@ -32,7 +32,6 @@ var (
 	ErrBusy        = errors.New("device already has an active call")
 	ErrNotFound    = errors.New("call not found")
 	ErrEnded       = errors.New("call already ended")
-	ErrHasBrowser  = errors.New("call already has a browser media connection")
 )
 
 // Call states published in call.state webhooks and GET /call/:id.
@@ -448,7 +447,7 @@ func SetVideo(callID string, enabled bool) (*Snapshot, error) {
 }
 
 // ConnectBrowser answers a browser WebRTC offer carrying the operator's microphone and,
-// for video, camera.
+// for video, camera. A later offer replaces the current browser connection.
 func ConnectBrowser(ctx context.Context, callID, offerSDP string) (string, error) {
 	s := Get(callID)
 	if s == nil {
@@ -458,10 +457,6 @@ func ConnectBrowser(ctx context.Context, callID, offerSDP string) (string, error
 	if s.state == StateEnded {
 		s.mu.Unlock()
 		return "", ErrEnded
-	}
-	if s.bridge != nil {
-		s.mu.Unlock()
-		return "", ErrHasBrowser
 	}
 	call := s.call
 	s.mu.Unlock()
@@ -479,13 +474,20 @@ func ConnectBrowser(ctx context.Context, callID, offerSDP string) (string, error
 		return "", err
 	}
 	s.mu.Lock()
-	if s.state == StateEnded || s.bridge != nil {
+	if s.state == StateEnded {
 		s.mu.Unlock()
 		bridge.Close()
 		return "", ErrEnded
 	}
+	// A new offer replaces the previous browser connection (page reload, another tab):
+	// one operator holds the call's media at a time.
+	previous := s.bridge
 	s.bridge = bridge
 	s.mu.Unlock()
+	if previous != nil {
+		logrus.Infof("livecall: call %s media moved to a new browser connection", s.id)
+		previous.Close()
+	}
 	s.sink.setBrowser(bridge.Send)
 	if bridge.HasVideo() {
 		call.ReceiveVideo(meowcaller.VideoSinkFunc(bridge.SendVideo))
