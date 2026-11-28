@@ -275,6 +275,9 @@ func initEnvConfig() {
 	if viper.IsSet("whatsapp_auto_reject_call") {
 		config.WhatsappAutoRejectCall = viper.GetBool("whatsapp_auto_reject_call")
 	}
+	if !rootCmd.PersistentFlags().Changed("call-audio") && viper.IsSet("whatsapp_call_audio") {
+		config.WhatsappCallAudio = viper.GetBool("whatsapp_call_audio")
+	}
 	if envPresenceOnConnect := viper.GetString("whatsapp_presence_on_connect"); envPresenceOnConnect != "" {
 		config.WhatsappPresenceOnConnect = envPresenceOnConnect
 	}
@@ -605,6 +608,12 @@ func initFlags() {
 		"auto-reject-call", "",
 		config.WhatsappAutoRejectCall,
 		`auto reject incoming calls --auto-reject-call <true/false> | example: --auto-reject-call=true`,
+	)
+	rootCmd.PersistentFlags().BoolVarP(
+		&config.WhatsappCallAudio,
+		"call-audio", "",
+		config.WhatsappCallAudio,
+		`EXPERIMENTAL: enable outbound voice calls with browser audio (meowcaller POC) --call-audio <true/false>`,
 	)
 	rootCmd.PersistentFlags().StringVarP(
 		&config.WhatsappPresenceOnConnect,
