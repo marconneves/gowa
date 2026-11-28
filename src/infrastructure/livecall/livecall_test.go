@@ -1,6 +1,9 @@
 package livecall
 
 import (
+	"errors"
+
+	"go.mau.fi/whatsmeow/types"
 	"strings"
 
 	"bytes"
@@ -347,5 +350,68 @@ func TestEndReason(t *testing.T) {
 	}
 	if endReason("", false) != "remote_cancelled" || endReason("", true) != "remote_hangup" {
 		t.Fatal("unanswered/answered remote end mismatch")
+	}
+}
+
+func TestIncomingEndReason(t *testing.T) {
+	cases := []struct {
+		raw             string
+		answered, local bool
+		want            string
+	}{
+		{"ring_timeout", false, true, "missed"},
+		{"", false, false, "missed"},
+		{"rejected", false, true, "rejected"},
+		{"rejected", false, false, "rejected_elsewhere"},
+		{"accepted_elsewhere", false, false, "answered_elsewhere"},
+		{"hangup", true, true, "local_hangup"},
+		{"", true, false, "remote_hangup"},
+	}
+	for _, c := range cases {
+		if got := incomingEndReason(c.raw, endReason(c.raw, c.answered), c.answered, c.local); got != c.want {
+			t.Fatalf("%+v: got %s", c, got)
+		}
+	}
+}
+
+func TestResolveCallerPhoneJID(t *testing.T) {
+	from, lid, chat := resolveCaller(nil, types.NewADJID("5511988887777", 0, 5))
+	if from != "5511988887777" || lid != "" || chat != "5511988887777@s.whatsapp.net" {
+		t.Fatalf("got %q %q %q", from, lid, chat)
+	}
+	from, lid, chat = resolveCaller(nil, types.NewJID("68556452577459", types.HiddenUserServer))
+	if from != "" || lid != "68556452577459@lid" || chat != lid {
+		t.Fatalf("unmapped LID: got %q %q %q", from, lid, chat)
+	}
+}
+
+func TestWebhookBodyNumbersAreDigits(t *testing.T) {
+	if digitsOnly("+55 (11) 98888-7777") != "5511988887777" || digitsOnly("5511988887777:3@s.whatsapp.net") != "5511988887777" {
+		t.Fatal("digitsOnly")
+	}
+	out := WebhookBody(&Snapshot{CallID: "A", Direction: "outgoing", To: "5511988887777"}, StateCalling)["payload"].(map[string]any)
+	if out["to"] != "5511988887777" || out["from"] != nil {
+		t.Fatalf("outgoing payload: %v", out)
+	}
+	in := WebhookBody(&Snapshot{CallID: "B", Direction: "incoming", From: "5511977776666", FromLID: "1@lid"}, StateRinging)["payload"].(map[string]any)
+	if in["from"] != "5511977776666" || in["from_lid"] != "1@lid" || in["to"] != nil || in["direction"] != "incoming" {
+		t.Fatalf("incoming payload: %v", in)
+	}
+}
+
+func TestAnswerAndRejectNeedARingingIncomingCall(t *testing.T) {
+	if _, err := Answer("nope"); err != ErrNotFound {
+		t.Fatalf("unknown call: %v", err)
+	}
+	s := &Session{id: "OUT1", direction: "outgoing", state: StateRinging, mic: newMicSource(nil), sink: &peerSink{}}
+	sessionsMu.Lock()
+	sessions[s.id] = s
+	sessionsMu.Unlock()
+	t.Cleanup(func() { sessionsMu.Lock(); delete(sessions, s.id); sessionsMu.Unlock() })
+	if _, err := Answer("OUT1"); !errors.Is(err, ErrState) {
+		t.Fatalf("answer outgoing: %v", err)
+	}
+	if _, err := Reject("OUT1"); !errors.Is(err, ErrState) {
+		t.Fatalf("reject outgoing: %v", err)
 	}
 }

@@ -14,6 +14,9 @@ type ICallUsecase interface {
 	GetActiveCall(ctx context.Context) (*CallInfo, error)
 	GetCall(ctx context.Context, callID string) (CallInfo, error)
 	EndCall(ctx context.Context, callID string) (CallInfo, error)
+	// AnswerCall picks up a ringing incoming call; RejectLiveCall declines it.
+	AnswerCall(ctx context.Context, callID string) (CallInfo, error)
+	RejectLiveCall(ctx context.Context, callID string) (CallInfo, error)
 	SetCallVideo(ctx context.Context, callID string, request SetCallVideoRequest) (CallInfo, error)
 	ConnectCallMedia(ctx context.Context, callID string, request CallMediaRequest) (CallMediaResponse, error)
 	GetCallRecording(ctx context.Context, callID string) (CallRecording, error)
@@ -46,6 +49,8 @@ type CallInfo struct {
 	DeviceID    string         `json:"device_id"`
 	ChatJID     string         `json:"chat_jid"`
 	To          string         `json:"to,omitempty"`
+	From        string         `json:"from,omitempty"`
+	FromLID     string         `json:"from_lid,omitempty"`
 	Direction   string         `json:"direction"`
 	Video       bool           `json:"video"`
 	State       string         `json:"state"`

@@ -29,6 +29,14 @@ func (s *stubCallService) StartCall(_ context.Context, r domainCall.StartCallReq
 	s.called, s.request = "start", r
 	return domainCall.CallInfo{CallID: "C1", State: "calling", Video: r.Video}, s.err
 }
+func (s *stubCallService) AnswerCall(_ context.Context, id string) (domainCall.CallInfo, error) {
+	s.called, s.request = "answer", id
+	return domainCall.CallInfo{CallID: id, State: "accepted"}, s.err
+}
+func (s *stubCallService) RejectLiveCall(_ context.Context, id string) (domainCall.CallInfo, error) {
+	s.called, s.request = "reject_live", id
+	return domainCall.CallInfo{CallID: id, State: "ended"}, s.err
+}
 func (s *stubCallService) GetActiveCall(context.Context) (*domainCall.CallInfo, error) {
 	s.called = "active"
 	return nil, s.err
@@ -58,6 +66,8 @@ func TestHandleCallDispatch(t *testing.T) {
 			[2]string{"628123@s.whatsapp.net", "X"}},
 		{map[string]any{"action": "start", "phone": "628123", "video": true}, "start",
 			domainCall.StartCallRequest{Phone: "628123", Video: true}},
+		{map[string]any{"action": "reject", "call_id": "LIVE1"}, "reject_live", "LIVE1"},
+		{map[string]any{"action": "answer", "call_id": "LIVE1"}, "answer", "LIVE1"},
 		{map[string]any{"action": "active"}, "active", nil},
 		{map[string]any{"action": "get", "call_id": "C1"}, "get", "C1"},
 		{map[string]any{"action": "end", "call_id": "C1"}, "end", "C1"},

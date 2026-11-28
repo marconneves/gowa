@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	domainChatStorage "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/chatstorage"
@@ -18,18 +19,18 @@ func init() {
 	livecall.SetEventForwarder(forwardPayloadToConfiguredWebhooks)
 	livecall.SetRecordStore(func(ctx context.Context, client *whatsmeow.Client, snap *livecall.Snapshot) {
 		if dm := GetDeviceManager(); dm != nil {
-			StoreOutgoingCallRecord(ctx, dm.GetStorage(), client, snap)
+			StoreCallRecord(ctx, dm.GetStorage(), client, snap)
 		}
 	})
 }
 
-// OutgoingCallMessageID is the chat-storage message ID of a call record.
-func OutgoingCallMessageID(callID string) string { return "call:" + callID }
+// CallMessageID is the chat-storage message ID of a call record (both directions).
+func CallMessageID(callID string) string { return "call:" + callID }
 
-// StoreOutgoingCallRecord upserts an outgoing call as a synthetic chat message
-// (media_type "call"), the same shape incoming calls use, so GET /call/logs and chat
-// history list both directions.
-func StoreOutgoingCallRecord(ctx context.Context, repo domainChatStorage.IChatStorageRepository, client *whatsmeow.Client, snap *livecall.Snapshot) {
+// StoreCallRecord upserts a live call as a synthetic chat message (media_type "call"),
+// the shape incoming call offers already use, so GET /call/logs and chat history list
+// both directions with their state, result and duration.
+func StoreCallRecord(ctx context.Context, repo domainChatStorage.IChatStorageRepository, client *whatsmeow.Client, snap *livecall.Snapshot) {
 	if repo == nil || snap == nil || snap.CallID == "" || client == nil || client.Store == nil || client.Store.ID == nil {
 		return
 	}
@@ -69,7 +70,7 @@ func StoreOutgoingCallRecord(ctx context.Context, repo domainChatStorage.IChatSt
 	meta := map[string]any{
 		"call_id":             snap.CallID,
 		"auto_rejected":       false,
-		"direction":           "outgoing",
+		"direction":           snap.Direction,
 		"video":               snap.Video,
 		"state":               snap.State,
 		"duration_sec":        snap.DurationSec,
@@ -87,18 +88,22 @@ func StoreOutgoingCallRecord(ctx context.Context, repo domainChatStorage.IChatSt
 	}
 	metaBytes, _ := json.Marshal(meta)
 
-	content := "Outgoing call"
+	incoming := snap.Direction == "incoming"
+	content, sender := "Outgoing call", deviceID
+	if incoming {
+		content, sender = "Incoming call", chatJIDStr
+	}
 	if snap.Video {
-		content = "Outgoing video call"
+		content = strings.Replace(content, " call", " video call", 1)
 	}
 	if err := repo.StoreMessage(&domainChatStorage.Message{
-		ID:           OutgoingCallMessageID(snap.CallID),
+		ID:           CallMessageID(snap.CallID),
 		ChatJID:      chatJIDStr,
 		DeviceID:     deviceID,
-		Sender:       deviceID,
+		Sender:       sender,
 		Content:      content,
 		Timestamp:    snap.StartedAt,
-		IsFromMe:     true,
+		IsFromMe:     !incoming,
 		MediaType:    "call",
 		CallMetadata: string(metaBytes),
 	}); err != nil {

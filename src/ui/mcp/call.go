@@ -27,7 +27,7 @@ func InitMcpCall(service domainCall.ICallUsecase, resolver deviceResolver) *Call
 
 func (h *CallHandler) AddCallTools(mcpServer *server.MCPServer) {
 	tool := mcpg.NewTool("whatsapp_call",
-		mcpg.WithDescription("WhatsApp calls: logs (incoming and outgoing call history), reject (decline an incoming call), and live calls when WHATSAPP_CALL_AUDIO is on: start (voice or video), active, get, end, recording (download path). Live call audio/video is bridged to an operator's browser; a call started here is silent until someone joins it from the dashboard. Experimental unofficial VoIP client: ban risk."),
+		mcpg.WithDescription("WhatsApp calls: logs (incoming and outgoing call history), reject (decline an incoming call: caller_jid + call_id from call.offer, or just call_id for a live ringing call), and live calls when WHATSAPP_CALL_AUDIO is on: start (voice or video), answer (a ringing incoming call), active, get, end, recording (download path). Live call audio/video is bridged to an operator's browser; a call started here is silent until someone joins it from the dashboard. Experimental unofficial VoIP client: ban risk."),
 		mcpg.WithTitleAnnotation("Calls"),
 		mcpg.WithReadOnlyHintAnnotation(false),
 		mcpg.WithDestructiveHintAnnotation(true),
@@ -60,8 +60,15 @@ func (h *CallHandler) handleCall(ctx context.Context, request mcpg.CallToolReque
 			Offset:  request.GetInt("offset", 0),
 		})
 	case "reject":
+		if strings.TrimSpace(request.GetString("caller_jid", "")) == "" {
+			// A live incoming call (WHATSAPP_CALL_AUDIO) is declined by its id alone.
+			resp, err = h.service.RejectLiveCall(ctx, callID)
+			break
+		}
 		err = h.service.RejectCall(ctx, request.GetString("caller_jid", ""), callID)
 		resp = map[string]any{"rejected": err == nil, "call_id": callID}
+	case "answer":
+		resp, err = h.service.AnswerCall(ctx, callID)
 	case "start":
 		resp, err = h.service.StartCall(ctx, domainCall.StartCallRequest{
 			Phone: request.GetString("phone", ""),
@@ -99,10 +106,10 @@ const callSchema = `{
   "type": "object",
   "required": ["action"],
   "properties": {
-    "action": {"type": "string", "enum": ["logs","reject","start","active","get","end","recording"], "description": "logs: call history (both directions). reject: decline an incoming call. start/active/get/end/recording: live calls (WHATSAPP_CALL_AUDIO)."},
+    "action": {"type": "string", "enum": ["logs","reject","start","answer","active","get","end","recording"], "description": "logs: call history (both directions). reject: decline an incoming call. start/answer/active/get/end/recording: live calls (WHATSAPP_CALL_AUDIO)."},
     "device_id": {"type": "string", "description": "Act as this device instead of the connection default"},
     "call_id": {"type": "string", "minLength": 1, "description": "Call ID (from start, active, logs or a call webhook)"},
-    "caller_jid": {"type": "string", "minLength": 1, "description": "reject: the caller JID from the call.offer webhook"},
+    "caller_jid": {"type": "string", "minLength": 1, "description": "reject: the caller JID from the call.offer webhook (omit to decline a live ringing call by call_id)"},
     "phone": {"type": "string", "minLength": 5, "description": "start: number with country code, or a JID"},
     "video": {"type": "boolean", "description": "start: place a video call"},
     "chat_jid": {"type": "string", "description": "logs: only this chat (a bare number becomes a user JID)"},
@@ -110,8 +117,8 @@ const callSchema = `{
     "offset": {"type": "integer", "minimum": 0, "description": "logs: page offset"}
   },
   "allOf": [
-    {"if": {"properties": {"action": {"const": "reject"}}}, "then": {"required": ["caller_jid", "call_id"]}},
+    {"if": {"properties": {"action": {"const": "reject"}}}, "then": {"required": ["call_id"]}},
     {"if": {"properties": {"action": {"const": "start"}}}, "then": {"required": ["phone"]}},
-    {"if": {"properties": {"action": {"enum": ["get","end","recording"]}}}, "then": {"required": ["call_id"]}}
+    {"if": {"properties": {"action": {"enum": ["get","end","answer","recording"]}}}, "then": {"required": ["call_id"]}}
   ]
 }`

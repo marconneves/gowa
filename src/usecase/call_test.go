@@ -105,11 +105,11 @@ func TestOutgoingCallRecordRoundTrip(t *testing.T) {
 		CallID: "ABC123", DeviceID: own.ToNonAD().String(), To: "628123", ChatJID: "628123@s.whatsapp.net",
 		Direction: "outgoing", Video: true, State: livecall.StateRinging, StartedAt: started,
 	}
-	whatsapp.StoreOutgoingCallRecord(ctx, repo, client, snap)
+	whatsapp.StoreCallRecord(ctx, repo, client, snap)
 	accepted, ended := started.Add(5*time.Second), started.Add(47*time.Second)
 	snap.State, snap.Reason, snap.AcceptedAt, snap.EndedAt = livecall.StateEnded, "remote_hangup", &accepted, &ended
 	snap.DurationSec, snap.RingSec, snap.Recording = 42, 5, true
-	whatsapp.StoreOutgoingCallRecord(ctx, repo, client, snap) // upsert, not a second row
+	whatsapp.StoreCallRecord(ctx, repo, client, snap) // upsert, not a second row
 
 	logs, err := service.ListCallLogs(ctx, domainCall.ListCallLogsRequest{ChatJID: "628123@s.whatsapp.net"})
 	require.NoError(t, err)
@@ -135,4 +135,27 @@ func TestOutgoingCallRecordRoundTrip(t *testing.T) {
 		&whatsmeow.Client{Store: &store.Device{ID: &other, LIDs: callLogsLIDs{}}}, nil))
 	_, err = service.GetCall(otherCtx, "ABC123")
 	require.ErrorIs(t, err, livecall.ErrNotFound)
+}
+
+func TestIncomingCallRecordIsNotFromMe(t *testing.T) {
+	db, err := sql.Open(sqlite.DriverName, filepath.Join(t.TempDir(), "calls.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	repo := chatstorage.NewStorageRepository(db)
+	require.NoError(t, repo.InitializeSchema())
+	own := types.NewADJID("628999", 0, 3)
+	client := &whatsmeow.Client{Store: &store.Device{ID: &own, LIDs: callLogsLIDs{}}}
+	ctx := whatsapp.ContextWithDevice(t.Context(), whatsapp.NewDeviceInstance("slot-a", client, nil))
+
+	whatsapp.StoreCallRecord(ctx, repo, client, &livecall.Snapshot{
+		CallID: "IN1", Direction: "incoming", From: "628123", ChatJID: "628123@s.whatsapp.net",
+		State: livecall.StateEnded, Reason: "missed", StartedAt: time.Unix(1_800_000_000, 0).UTC(),
+	})
+	logs, err := NewCallService(repo).ListCallLogs(ctx, domainCall.ListCallLogsRequest{})
+	require.NoError(t, err)
+	require.Len(t, logs.Data, 1)
+	require.False(t, logs.Data[0].IsFromMe)
+	require.Equal(t, "628123@s.whatsapp.net", logs.Data[0].SenderJID)
+	require.Equal(t, "incoming", logs.Data[0].CallMetadata.Direction)
+	require.Equal(t, "missed", logs.Data[0].CallMetadata.Reason)
 }

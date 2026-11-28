@@ -25,6 +25,8 @@ func InitRestCall(app fiber.Router, service domainCall.ICallUsecase) Call {
 	app.Post("/call/start", rest.StartCall)
 	app.Get("/call/:call_id/recording", rest.CallRecording)
 	app.Post("/call/:call_id/end", rest.EndCall)
+	app.Post("/call/:call_id/answer", rest.AnswerCall)
+	app.Post("/call/:call_id/reject", rest.RejectLiveCall)
 	app.Post("/call/:call_id/video", rest.SetCallVideo)
 	app.Post("/call/:call_id/media", rest.ConnectCallMedia)
 	app.Get("/call/:call_id", rest.GetCall)
@@ -88,7 +90,7 @@ func liveCallError(c fiber.Ctx, err error) error {
 		status, code = fiber.StatusConflict, "DEVICE_BUSY"
 	case errors.Is(err, livecall.ErrNotFound):
 		status, code = fiber.StatusNotFound, "CALL_NOT_FOUND"
-	case errors.Is(err, livecall.ErrEnded):
+	case errors.Is(err, livecall.ErrEnded), errors.Is(err, livecall.ErrState):
 		status, code = fiber.StatusConflict, "CALL_STATE_CONFLICT"
 	}
 	if status == 0 {
@@ -142,6 +144,24 @@ func (controller *Call) EndCall(c fiber.Ctx) error {
 		return liveCallError(c, err)
 	}
 	return c.JSON(utils.ResponseData{Status: 200, Code: "SUCCESS", Message: "Call ended", Results: info})
+}
+
+func (controller *Call) AnswerCall(c fiber.Ctx) error {
+	c = controller.liveCtx(c)
+	info, err := controller.Service.AnswerCall(c.Context(), c.Params("call_id"))
+	if err != nil {
+		return liveCallError(c, err)
+	}
+	return c.JSON(utils.ResponseData{Status: 200, Code: "SUCCESS", Message: "Call answered", Results: info})
+}
+
+func (controller *Call) RejectLiveCall(c fiber.Ctx) error {
+	c = controller.liveCtx(c)
+	info, err := controller.Service.RejectLiveCall(c.Context(), c.Params("call_id"))
+	if err != nil {
+		return liveCallError(c, err)
+	}
+	return c.JSON(utils.ResponseData{Status: 200, Code: "SUCCESS", Message: "Call declined", Results: info})
 }
 
 func (controller *Call) SetCallVideo(c fiber.Ctx) error {

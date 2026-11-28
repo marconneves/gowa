@@ -32,6 +32,7 @@ var (
 	ErrBusy        = errors.New("device already has an active call")
 	ErrNotFound    = errors.New("call not found")
 	ErrEnded       = errors.New("call already ended")
+	ErrState       = errors.New("not allowed in the call's current state")
 )
 
 // Call states published in call.state webhooks and GET /call/:id.
@@ -74,7 +75,10 @@ type Session struct {
 	mu         sync.Mutex
 	id         string
 	deviceID   string
-	to         string
+	direction  string // "outgoing" | "incoming"
+	to         string // outgoing: dialled number (digits)
+	from       string // incoming: caller number (digits), when the LID maps to one
+	fromLID    string // incoming: caller LID
 	chatJID    string
 	video      bool
 	state      string
@@ -104,7 +108,9 @@ type Session struct {
 type Snapshot struct {
 	CallID      string         `json:"call_id"`
 	DeviceID    string         `json:"device_id"`
-	To          string         `json:"to"`
+	To          string         `json:"to,omitempty"`
+	From        string         `json:"from,omitempty"`
+	FromLID     string         `json:"from_lid,omitempty"`
 	ChatJID     string         `json:"chat_jid"`
 	Direction   string         `json:"direction"`
 	Video       bool           `json:"video"`
@@ -151,6 +157,19 @@ func DeviceKey(wa *whatsmeow.Client) string {
 	return ""
 }
 
+// digitsOnly keeps the digits of a phone number or the user part of a JID.
+func digitsOnly(target string) string {
+	if i := strings.IndexAny(target, "@:"); i >= 0 {
+		target = target[:i]
+	}
+	return strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, target)
+}
+
 // ChatJIDFor turns a phone number or JID into the chat JID used for storage.
 func ChatJIDFor(target string) string {
 	target = strings.TrimSpace(target)
@@ -191,7 +210,7 @@ func Start(ctx context.Context, wa *whatsmeow.Client, target string, opts StartO
 	sessionsMu.Unlock()
 
 	s := &Session{
-		deviceID: dev, to: target, chatJID: ChatJIDFor(target), video: opts.Video, localVideo: opts.Video,
+		deviceID: dev, direction: "outgoing", to: digitsOnly(target), chatJID: ChatJIDFor(target), video: opts.Video, localVideo: opts.Video,
 		state: StateCalling, startedAt: time.Now(), finished: make(chan struct{}), wa: wa,
 	}
 	s.mic = newMicSource(nil)
@@ -207,23 +226,24 @@ func Start(ctx context.Context, wa *whatsmeow.Client, target string, opts StartO
 	s.id = call.ID()
 	s.call = call
 
-	if err := os.MkdirAll(RecordingsDir(), 0o750); err == nil {
-		if path := RecordingPath(s.id); path != "" {
-			if rec, err := newStereoRecorder(path); err == nil {
-				s.rec, s.recPath = rec, path
-				s.mic.onFrame = rec.Left
-				s.sink.onFrame = rec.Right
-			} else {
-				logrus.Errorf("livecall: cannot create recording %s: %v", path, err)
-			}
-		}
-	}
+	s.startRecording()
 
 	sessionsMu.Lock()
 	sessions[s.id] = s
 	activeByDev[dev] = s.id
 	sessionsMu.Unlock()
 
+	s.wire()
+
+	logrus.Infof("livecall: outbound %s call %s from %s placed", kind(opts.Video), s.id, dev)
+	s.emit(StateCalling)
+	go s.ringWatchdog()
+	return s.Snapshot(), nil
+}
+
+// wire attaches the session's media and listeners to its meowcaller call.
+func (s *Session) wire() {
+	call := s.call
 	call.Play(s.mic)
 	call.Receive(s.sink)
 	call.OnStateChange(func(p meowcaller.CallPhase) { s.onPhase(p) })
@@ -231,11 +251,25 @@ func Start(ctx context.Context, wa *whatsmeow.Client, target string, opts StartO
 	call.OnEnd(func(reason string) { s.onEnd(reason) })
 	call.OnVideoKeyframeRequest(func() { s.withBridge(func(b *browserBridge) { b.RequestKeyframe() }) })
 	call.OnVideoState(func(vs meowcaller.VideoState) { s.onPeerVideo(vs) })
+}
 
-	logrus.Infof("livecall: outbound %s call %s from %s placed", kind(opts.Video), s.id, dev)
-	s.emit(StateCalling)
-	go s.ringWatchdog()
-	return s.Snapshot(), nil
+// startRecording opens the call's stereo WAV (left = operator, right = contact).
+func (s *Session) startRecording() {
+	if err := os.MkdirAll(RecordingsDir(), 0o750); err != nil {
+		return
+	}
+	path := RecordingPath(s.id)
+	if path == "" {
+		return
+	}
+	rec, err := newStereoRecorder(path)
+	if err != nil {
+		logrus.Errorf("livecall: cannot create recording %s: %v", path, err)
+		return
+	}
+	s.rec, s.recPath = rec, path
+	s.mic.onFrame = rec.Left
+	s.sink.onFrame = rec.Right
 }
 
 func kind(video bool) string {
@@ -322,13 +356,23 @@ func (s *Session) ringWatchdog() {
 	}
 	s.mu.Lock()
 	unanswered := s.state != StateEnded && s.acceptedAt.IsZero()
-	call := s.call
+	call, incoming := s.call, s.direction == "incoming"
 	if unanswered {
 		s.reason = "no_answer"
+		if incoming {
+			s.reason = "missed"
+		}
 		s.localEnd = true
 	}
 	s.mu.Unlock()
-	if unanswered && call != nil {
+	switch {
+	case !unanswered:
+	case incoming:
+		// Never decline on the operator's behalf: the phone keeps ringing on the
+		// account's other devices. Just close our side as missed.
+		logrus.Infof("livecall: incoming call %s not answered in %s, marking missed", s.id, RingTimeout)
+		s.onEnd("ring_timeout")
+	case call != nil:
 		logrus.Infof("livecall: call %s not answered in %s, hanging up", s.id, RingTimeout)
 		_ = call.Hangup()
 	}
@@ -336,6 +380,8 @@ func (s *Session) ringWatchdog() {
 
 func endReason(raw string, answered bool) string {
 	switch {
+	case strings.Contains(raw, "elsewhere"):
+		return "answered_elsewhere"
 	case raw == "rejected":
 		return "rejected"
 	case raw == "hangup": // meowcaller reports "hangup" only for our own Hangup()
@@ -359,6 +405,9 @@ func (s *Session) onEnd(raw string) {
 	s.rawReason = raw
 	if s.reason == "" {
 		s.reason = endReason(raw, !s.acceptedAt.IsZero())
+		if s.direction == "incoming" {
+			s.reason = incomingEndReason(raw, s.reason, !s.acceptedAt.IsZero(), s.localEnd)
+		}
 	}
 	rejected := s.reason == "rejected"
 	s.state = StateEnded
@@ -533,7 +582,7 @@ func (s *Session) Snapshot() *Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snap := &Snapshot{
-		CallID: s.id, DeviceID: s.deviceID, To: s.to, ChatJID: s.chatJID, Direction: "outgoing",
+		CallID: s.id, DeviceID: s.deviceID, To: s.to, From: s.from, FromLID: s.fromLID, ChatJID: s.chatJID, Direction: s.direction,
 		Video: s.video, State: s.state, Reason: s.reason, RawReason: s.rawReason, StartedAt: s.startedAt,
 		LocalVideo: s.localVideo, PeerVideo: s.peerVideo, Live: s.state != StateEnded,
 		Stats: map[string]any{},
@@ -608,7 +657,6 @@ func (s *Session) emit(state string) {
 func WebhookBody(snap *Snapshot, state string) map[string]any {
 	payload := map[string]any{
 		"call_id":      snap.CallID,
-		"to":           snap.To,
 		"chat_jid":     snap.ChatJID,
 		"direction":    snap.Direction,
 		"video":        snap.Video,
@@ -616,6 +664,14 @@ func WebhookBody(snap *Snapshot, state string) map[string]any {
 		"started_at":   snap.StartedAt.Format(time.RFC3339),
 		"duration_sec": snap.DurationSec,
 		"ring_sec":     snap.RingSec,
+	}
+	if snap.Direction == "incoming" {
+		payload["from"] = snap.From
+		if snap.FromLID != "" {
+			payload["from_lid"] = snap.FromLID
+		}
+	} else {
+		payload["to"] = snap.To
 	}
 	if snap.AcceptedAt != nil {
 		payload["accepted_at"] = snap.AcceptedAt.Format(time.RFC3339)

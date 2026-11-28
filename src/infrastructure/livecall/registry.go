@@ -63,7 +63,9 @@ func Attach(wa *whatsmeow.Client) {
 	}
 	logger := zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr}).Level(level).With().
 		Timestamp().Str("module", "meowcaller").Logger()
-	callers[wa] = meowcaller.NewClient(wa, meowcaller.WithLogger(logger))
+	caller := meowcaller.NewClient(wa, meowcaller.WithLogger(logger))
+	caller.OnIncomingCall(func(call *meowcaller.Call) { handleIncoming(wa, call) })
+	callers[wa] = caller
 	// meowcaller only reports Ringing while the call is still in Calling, but relay
 	// media usually starts before the callee's preaccept, so map preaccept ourselves.
 	wa.AddEventHandler(func(evt any) {

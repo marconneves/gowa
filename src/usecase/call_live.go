@@ -30,7 +30,7 @@ func liveClient(ctx context.Context) (*whatsmeow.Client, error) {
 
 func toCallInfo(s *livecall.Snapshot) domainCall.CallInfo {
 	return domainCall.CallInfo{
-		CallID: s.CallID, DeviceID: s.DeviceID, ChatJID: s.ChatJID, To: s.To, Direction: s.Direction,
+		CallID: s.CallID, DeviceID: s.DeviceID, ChatJID: s.ChatJID, To: s.To, From: s.From, FromLID: s.FromLID, Direction: s.Direction,
 		Video: s.Video, State: s.State, Reason: s.Reason, StartedAt: s.StartedAt, AcceptedAt: s.AcceptedAt,
 		EndedAt: s.EndedAt, DurationSec: s.DurationSec, RingSec: s.RingSec, Recording: s.Recording,
 		Live: s.Live, MediaState: s.MediaState, LocalVideo: s.LocalVideo, PeerVideo: s.PeerVideo, Stats: s.Stats,
@@ -92,7 +92,7 @@ func (service serviceCall) storedCall(ctx context.Context, callID string) (domai
 	if deviceID == "" || callID == "" || service.chatStorageRepo == nil {
 		return domainCall.CallInfo{}, livecall.ErrNotFound
 	}
-	msg, err := service.chatStorageRepo.GetMessageByIDAndDevice(deviceID, whatsapp.OutgoingCallMessageID(callID))
+	msg, err := service.chatStorageRepo.GetMessageByIDAndDevice(deviceID, whatsapp.CallMessageID(callID))
 	if err != nil || msg == nil || msg.MediaType != "call" {
 		return domainCall.CallInfo{}, livecall.ErrNotFound
 	}
@@ -116,8 +116,9 @@ func (service serviceCall) storedCall(ctx context.Context, callID string) (domai
 		return nil
 	}
 	info.AcceptedAt, info.EndedAt = parse(meta.AcceptedAt), parse(meta.EndedAt)
-	// A record left mid-call by a restart can no longer be live.
-	if info.State != livecall.StateEnded && info.Direction == "outgoing" {
+	// A record left mid-call by a restart can no longer be live (legacy incoming rows
+	// carry no state at all).
+	if info.State != "" && info.State != livecall.StateEnded {
 		info.State, info.Reason = livecall.StateEnded, "interrupted"
 	}
 	return info, nil
@@ -129,6 +130,30 @@ func (service serviceCall) EndCall(ctx context.Context, callID string) (domainCa
 		return domainCall.CallInfo{}, err
 	}
 	snap, err := livecall.End(s.Snapshot().CallID)
+	if err != nil && !errors.Is(err, livecall.ErrEnded) {
+		return domainCall.CallInfo{}, err
+	}
+	return toCallInfo(snap), nil
+}
+
+func (service serviceCall) AnswerCall(ctx context.Context, callID string) (domainCall.CallInfo, error) {
+	s, err := liveSession(ctx, callID)
+	if err != nil {
+		return domainCall.CallInfo{}, err
+	}
+	snap, err := livecall.Answer(s.Snapshot().CallID)
+	if err != nil {
+		return domainCall.CallInfo{}, err
+	}
+	return toCallInfo(snap), nil
+}
+
+func (service serviceCall) RejectLiveCall(ctx context.Context, callID string) (domainCall.CallInfo, error) {
+	s, err := liveSession(ctx, callID)
+	if err != nil {
+		return domainCall.CallInfo{}, err
+	}
+	snap, err := livecall.Reject(s.Snapshot().CallID)
 	if err != nil && !errors.Is(err, livecall.ErrEnded) {
 		return domainCall.CallInfo{}, err
 	}
