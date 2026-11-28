@@ -273,6 +273,23 @@ func initEnvConfig() {
 	if !rootCmd.PersistentFlags().Changed("call-audio") && viper.IsSet("whatsapp_call_audio") {
 		config.WhatsappCallAudio = viper.GetBool("whatsapp_call_audio")
 	}
+	if v := strings.TrimSpace(viper.GetString("whatsapp_call_audio_ice_ips")); v != "" {
+		config.WhatsappCallAudioICEIPs = nil
+		for _, ip := range strings.Split(v, ",") {
+			if ip = strings.TrimSpace(ip); ip != "" {
+				config.WhatsappCallAudioICEIPs = append(config.WhatsappCallAudioICEIPs, ip)
+			}
+		}
+	}
+	if viper.IsSet("whatsapp_call_audio_ice_port") {
+		config.WhatsappCallAudioICEPort = viper.GetInt("whatsapp_call_audio_ice_port")
+	}
+	if v := viper.GetString("app_tls_cert_file"); v != "" {
+		config.AppTLSCertFile = v
+	}
+	if v := viper.GetString("app_tls_key_file"); v != "" {
+		config.AppTLSKeyFile = v
+	}
 	if envPresenceOnConnect := viper.GetString("whatsapp_presence_on_connect"); envPresenceOnConnect != "" {
 		config.WhatsappPresenceOnConnect = envPresenceOnConnect
 	}

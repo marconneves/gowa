@@ -1,9 +1,12 @@
 package callaudio
 
 import (
+	"strings"
+
 	"bytes"
 	"context"
 	"encoding/binary"
+	"github.com/aldinokemal/go-whatsapp-web-multidevice/config"
 	"math"
 	"os"
 	"path/filepath"
@@ -191,5 +194,39 @@ func TestBrowserBridgeLoopback(t *testing.T) {
 	}
 	if heard.Load() < 10 {
 		t.Fatalf("peer audio did not reach the browser: %d packets", heard.Load())
+	}
+}
+
+// TestAnnouncedICEIPs checks that WHATSAPP_CALL_AUDIO_ICE_IPS replaces the host
+// candidates in the SDP answer (needed when the browser reaches GoWA through an
+// address that is not a local interface).
+func TestAnnouncedICEIPs(t *testing.T) {
+	prev := config.WhatsappCallAudioICEIPs
+	config.WhatsappCallAudioICEIPs = []string{"10.1.0.1"}
+	defer func() { config.WhatsappCallAudioICEIPs = prev }()
+
+	api, _ := webrtc.NewAPI(), error(nil)
+	browser, err := api.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer browser.Close()
+	if _, err := browser.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio); err != nil {
+		t.Fatal(err)
+	}
+	offer, _ := browser.CreateOffer(nil)
+	gathered := webrtc.GatheringCompletePromise(browser)
+	_ = browser.SetLocalDescription(offer)
+	<-gathered
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	bridge, answer, err := newBrowserBridge(ctx, browser.LocalDescription().SDP, newMicSource(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.Close()
+	if !strings.Contains(answer, " 10.1.0.1 ") {
+		t.Fatalf("answer has no 10.1.0.1 host candidate:\n%s", answer)
 	}
 }

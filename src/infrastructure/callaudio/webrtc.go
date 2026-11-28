@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/aldinokemal/go-whatsapp-web-multidevice/config"
 	"github.com/gotranspile/g722"
+	"github.com/pion/ice/v4"
 	"github.com/pion/webrtc/v4"
 	"github.com/pion/webrtc/v4/pkg/media"
 	"github.com/sirupsen/logrus"
@@ -41,7 +44,53 @@ func newWebRTCAPI() (*webrtc.API, error) {
 	}, webrtc.RTPCodecTypeAudio); err != nil {
 		return nil, err
 	}
-	return webrtc.NewAPI(webrtc.WithMediaEngine(me)), nil
+	se, err := iceSettings()
+	if err != nil {
+		return nil, err
+	}
+	return webrtc.NewAPI(webrtc.WithMediaEngine(me), webrtc.WithSettingEngine(se)), nil
+}
+
+var (
+	muxOnce sync.Once
+	udpMux  ice.UDPMux
+	tcpMux  ice.TCPMux
+	muxErr  error
+)
+
+// iceSettings applies WHATSAPP_CALL_AUDIO_ICE_IPS (announced host candidates, for a
+// LAN/VPN address that is not a local interface) and WHATSAPP_CALL_AUDIO_ICE_PORT
+// (all browser media on one UDP+TCP port, opened once per process).
+func iceSettings() (webrtc.SettingEngine, error) {
+	var se webrtc.SettingEngine
+	if ips := config.WhatsappCallAudioICEIPs; len(ips) > 0 {
+		se.SetNAT1To1IPs(ips, webrtc.ICECandidateTypeHost)
+	}
+	if port := config.WhatsappCallAudioICEPort; port > 0 {
+		muxOnce.Do(func() {
+			udp, err := net.ListenUDP("udp4", &net.UDPAddr{Port: port})
+			if err != nil {
+				muxErr = fmt.Errorf("ice udp port %d: %w", port, err)
+				return
+			}
+			tcp, err := net.ListenTCP("tcp4", &net.TCPAddr{Port: port})
+			if err != nil {
+				udp.Close()
+				muxErr = fmt.Errorf("ice tcp port %d: %w", port, err)
+				return
+			}
+			udpMux = webrtc.NewICEUDPMux(nil, udp)
+			tcpMux = webrtc.NewICETCPMux(nil, tcp, 64)
+			logrus.Infof("callaudio: browser WebRTC media on udp/tcp port %d", port)
+		})
+		if muxErr != nil {
+			return se, muxErr
+		}
+		se.SetICEUDPMux(udpMux)
+		se.SetICETCPMux(tcpMux)
+		se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeTCP4})
+	}
+	return se, nil
 }
 
 // newBrowserBridge answers the browser's SDP offer. Browser audio is decoded to 16 kHz
