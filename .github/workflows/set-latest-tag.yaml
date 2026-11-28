@@ -10,6 +10,8 @@ on:
 
 jobs:
   set-latest:
+    # Fork guard: upstream release jobs need upstream secrets; the fork publishes with fork-image.yml.
+    if: github.repository == 'aldinokemal/go-whatsapp-web-multidevice'
     environment: production
     runs-on: ubuntu-latest
     permissions:

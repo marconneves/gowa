@@ -16,7 +16,8 @@ on:
 jobs:
   check-registry-access:
     name: Check 1Password and registry access
-    if: github.event_name == 'workflow_dispatch' && inputs.check_only
+    # Fork guard: upstream release jobs need upstream secrets; the fork publishes with fork-image.yml.
+    if: github.repository == 'aldinokemal/go-whatsapp-web-multidevice' && (github.event_name == 'workflow_dispatch' && inputs.check_only)
     environment: production
     runs-on: ubuntu-latest
     permissions:
@@ -47,7 +48,8 @@ jobs:
           echo "1Password access and Docker Hub/GHCR login succeeded. No images were built or published." >> "$GITHUB_STEP_SUMMARY"
 
   build-and-push-amd:
-    if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && !inputs.check_only
+    # Fork guard: upstream release jobs need upstream secrets; the fork publishes with fork-image.yml.
+    if: github.repository == 'aldinokemal/go-whatsapp-web-multidevice' && ((startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && !inputs.check_only)
     environment: production
     runs-on: ubuntu-latest
     permissions:
@@ -88,7 +90,8 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/go-whatsapp-web-multidevice:${{ github.ref_name }}-amd
 
   build-and-push-arm:
-    if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && !inputs.check_only
+    # Fork guard: upstream release jobs need upstream secrets; the fork publishes with fork-image.yml.
+    if: github.repository == 'aldinokemal/go-whatsapp-web-multidevice' && ((startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && !inputs.check_only)
     name: Build and Push ARM (${{ matrix.suffix }})
     environment: production
     runs-on: ubuntu-24.04-arm
@@ -146,7 +149,8 @@ jobs:
 
   merge-manifest:
     environment: production
-    if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && !inputs.check_only
+    # Fork guard: upstream release jobs need upstream secrets; the fork publishes with fork-image.yml.
+    if: github.repository == 'aldinokemal/go-whatsapp-web-multidevice' && ((startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && !inputs.check_only)
     runs-on: ubuntu-latest
     needs: [build-and-push-amd, build-and-push-arm]
     permissions:
