@@ -297,3 +297,53 @@ func TestCallMediaRequestURLsStringOrArray(t *testing.T) {
 		t.Fatal("numeric urls should fail")
 	}
 }
+
+// TestRelayWithUnresponsiveTURNURL mirrors a provider list where one URL hangs (a
+// blocked port): the answer must come back with the working relay well before the
+// deadline instead of failing the call.
+func TestRelayWithUnresponsiveTURNURL(t *testing.T) {
+	udpAddr, _, _ := startTURN(t)
+	hang, err := net.Listen("tcp4", "127.0.0.1:0") // accepts, never answers
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hang.Close()
+	go func() {
+		for {
+			c, err := hang.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+		}
+	}()
+	opts, err := NewMediaOptions([]ICEServer{{
+		URLs:     []string{"turn:" + hang.Addr().String() + "?transport=tcp", "turn:" + udpAddr + "?transport=udp"},
+		Username: turnUser, Credential: turnSecret,
+	}}, "relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, _ := newWebRTCAPI()
+	browser, _ := api.NewPeerConnection(webrtc.Configuration{})
+	defer browser.Close()
+	if _, err := browser.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio); err != nil {
+		t.Fatal(err)
+	}
+	offer, _ := browser.CreateOffer(nil)
+	_ = browser.SetLocalDescription(offer)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	bridge, answer, err := newBrowserBridge(ctx, offer.SDP, bridgeHooks{mic: newMicSource(nil)}, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.Close()
+	if !strings.Contains(answer, " typ relay") {
+		t.Fatal("answer has no relay candidate")
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("answer waited %s for the unresponsive TURN URL", took)
+	}
+}

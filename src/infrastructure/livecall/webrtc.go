@@ -208,18 +208,56 @@ func newBrowserBridge(ctx context.Context, offerSDP string, hooks bridgeHooks, o
 	if err := pc.SetLocalDescription(answer); err != nil {
 		return fail(fmt.Errorf("set local description: %w", err))
 	}
-	select {
-	case <-gathered:
-	case <-ctx.Done():
-		return fail(errors.New("ICE gathering timed out"))
+	answerSDP, err := waitForCandidates(ctx, pc, gathered, len(opts.ICEServers) > 0)
+	if err != nil {
+		if len(opts.ICEServers) > 0 {
+			err = fmt.Errorf("%w: %v", ErrRelayUnavailable, err)
+		}
+		return fail(err)
 	}
-	answerSDP := pc.LocalDescription().SDP
 	if opts.RelayOnly && !strings.Contains(answerSDP, " typ relay") {
 		// With policy relay and no relay candidate the browser can never connect:
 		// fail now (bad/expired TURN credentials or unreachable TURN server).
 		return fail(fmt.Errorf("%w: no relay candidate was allocated (check ice_servers reachability and credentials)", ErrRelayUnavailable))
 	}
 	return b, answerSDP, nil
+}
+
+// relayGrace is how long to keep gathering after the first relay candidate. TURN
+// providers hand out many URLs (UDP/TCP/TLS on 3478, 53, 80, 443, 5349); one blocked
+// port must not hold the answer until the deadline once a relay is already usable.
+var relayGrace = 700 * time.Millisecond
+
+// waitForCandidates returns the local SDP once ICE gathering completes. With ICE
+// servers it returns early, relayGrace after the first relay candidate, and on the
+// deadline it still returns the candidates gathered so far if there are any.
+func waitForCandidates(ctx context.Context, pc *webrtc.PeerConnection, gathered <-chan struct{}, withServers bool) (string, error) {
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	var relayAt time.Time
+	for {
+		select {
+		case <-gathered:
+			return pc.LocalDescription().SDP, nil
+		case <-ctx.Done():
+			if sdp := pc.LocalDescription().SDP; strings.Contains(sdp, "a=candidate:") {
+				logrus.Warn("livecall: ICE gathering incomplete at the deadline; answering with the candidates gathered so far")
+				return sdp, nil
+			}
+			return "", errors.New("ICE gathering timed out")
+		case <-tick.C:
+			if !withServers {
+				continue
+			}
+			if relayAt.IsZero() {
+				if strings.Contains(pc.LocalDescription().SDP, " typ relay") {
+					relayAt = time.Now()
+				}
+			} else if time.Since(relayAt) >= relayGrace {
+				return pc.LocalDescription().SDP, nil
+			}
+		}
+	}
 }
 
 // selectedCandidates reports the local/remote candidate types of the active ICE pair
