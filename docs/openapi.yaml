@@ -3798,7 +3798,10 @@ paths:
         replaces the previous browser connection (page reload, another tab).
 
         For browsers outside the server's network set WHATSAPP_CALL_AUDIO_ICE_IPS (announced IPs) and
-        WHATSAPP_CALL_AUDIO_ICE_PORT (one UDP+TCP media port).
+        WHATSAPP_CALL_AUDIO_ICE_PORT (one UDP+TCP media port), or, when neither side can accept inbound
+        connections, send `ice_servers` with a TURN relay (and usually `ice_transport_policy: relay`). They
+        configure GOWA's side only; the browser uses its own TURN credentials. Credentials are never logged,
+        stored or returned. Without `ice_servers`, WHATSAPP_CALL_ICE_SERVERS is used if set.
       parameters:
         - $ref: '#/components/parameters/DeviceIdHeader'
         - name: call_id
@@ -3817,6 +3820,31 @@ paths:
                 sdp:
                   type: string
                   description: SDP offer
+                ice_servers:
+                  type: array
+                  description: STUN/TURN servers for GOWA's side (RTCIceServer). Short-lived credentials; never echoed back.
+                  items:
+                    type: object
+                    required: [urls]
+                    properties:
+                      urls:
+                        description: "stun:, turn: (UDP/TCP) or turns: (TLS) URLs"
+                        oneOf:
+                          - type: string
+                          - type: array
+                            items:
+                              type: string
+                        example: ["turn:turn.cloudflare.com:3478?transport=udp", "turns:turn.cloudflare.com:5349?transport=tcp"]
+                      username:
+                        type: string
+                      credential:
+                        type: string
+                        format: password
+                ice_transport_policy:
+                  type: string
+                  enum: [all, relay]
+                  default: all
+                  description: "relay = use only TURN relay candidates (needs a turn: or turns: server)"
       responses:
         '200':
           description: SDP answer
@@ -3836,6 +3864,12 @@ paths:
                         example: answer
                       sdp:
                         type: string
+        '400':
+          description: Invalid ice_servers or ice_transport_policy (ICE_CONFIG_INVALID)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
         '404':
           description: Call not found for this device (CALL_NOT_FOUND)
           content:
@@ -3844,6 +3878,12 @@ paths:
                 $ref: '#/components/schemas/ErrorNotFound'
         '409':
           description: The call already ended (CALL_STATE_CONFLICT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBadRequest'
+        '502':
+          description: ice_transport_policy relay requested but no TURN relay could be allocated (ICE_RELAY_UNAVAILABLE)
           content:
             application/json:
               schema:

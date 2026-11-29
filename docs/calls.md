@@ -72,10 +72,56 @@ keeps ringing on the account's other devices. `WHATSAPP_AUTO_REJECT_CALL=true` k
 | `WHATSAPP_CALL_AUDIO_ICE_IPS` | empty | IPs announced to browsers as WebRTC host candidates (a LAN/VPN address that is not a local interface) |
 | `WHATSAPP_CALL_AUDIO_ICE_PORT` | `0` | Serve all browser media on this one UDP **and** TCP port (open/forward it). `0` = random UDP ports |
 | `APP_TLS_CERT_FILE` / `APP_TLS_KEY_FILE` | empty | Serve HTTPS directly. Browsers only allow the microphone and camera on `https://` or `localhost` |
+| `WHATSAPP_CALL_ICE_SERVERS` | empty | Fallback STUN/TURN servers (JSON array of `RTCIceServer`) for GOWA's side when `POST /call/{id}/media` sends no `ice_servers`. Meant for local tests: in production the client sends short-lived credentials per call |
+| `WHATSAPP_CALL_ICE_TRANSPORT_POLICY` | `all` | Policy for that fallback: `all` or `relay` |
 
-The WhatsApp leg needs outbound UDP to Meta's relays (port 3478). The browser leg needs the browser to reach GOWA's
-media port: on the same machine nothing is needed; across a LAN/VPN set `WHATSAPP_CALL_AUDIO_ICE_IPS` and
-`WHATSAPP_CALL_AUDIO_ICE_PORT`; across the internet behind NAT you also need a TURN server (not bundled).
+The WhatsApp leg needs outbound UDP to Meta's relays (port 3478). The browser leg needs a path between the browser and
+GOWA's media:
+
+- **Same machine:** nothing to configure.
+- **LAN/VPN:** set `WHATSAPP_CALL_AUDIO_ICE_IPS` and `WHATSAPP_CALL_AUDIO_ICE_PORT` and let the browser reach that port.
+- **No inbound port at all** (GOWA behind an HTTP-only tunnel such as Cloudflare Tunnel, a router you cannot open):
+  use a **TURN relay**. Both the browser and GOWA open only *outbound* connections to the TURN server, which
+  forwards the media. See [TURN relay](#turn-relay).
+
+### TURN relay
+
+Send `ice_servers` (and usually `ice_transport_policy: "relay"`) with `POST /call/{id}/media`. They configure
+**GOWA's** side; the browser uses its own `RTCPeerConnection({ iceServers, iceTransportPolicy })`. Issue separate
+short-lived credentials for each side (Cloudflare Realtime TURN and coturn's `use-auth-secret` both mint them from a
+key, valid for a few hours).
+
+```json
+POST /call/{call_id}/media
+{
+  "sdp": "<browser offer, ICE gathered>",
+  "ice_transport_policy": "relay",
+  "ice_servers": [{
+    "urls": ["turn:turn.cloudflare.com:3478?transport=udp",
+             "turn:turn.cloudflare.com:3478?transport=tcp",
+             "turns:turn.cloudflare.com:5349?transport=tcp"],
+    "username": "<short-lived username>",
+    "credential": "<short-lived credential>"
+  }]
+}
+```
+
+- `urls` is a string or an array. `turn:` over UDP or TCP and `turns:` (TLS over TCP, ports 443/5349) all work;
+  list several so restrictive networks can fall back to TCP/TLS. A `turns:` certificate must be valid for the host.
+- `ice_transport_policy`: `all` (default: host, STUN and relay candidates) or `relay` (only the TURN relay; the
+  answer carries no internal IPs). `relay` needs at least one `turn:`/`turns:` server.
+- **Credentials are never logged, stored or returned**: not in webhooks, `GET /call/{id}` or error messages. Logs
+  show only the URLs.
+- Works for outgoing and incoming calls: `/media` can come before or after `/answer`.
+- Without `ice_servers` the request behaves as before (host candidates, `WHATSAPP_CALL_AUDIO_ICE_*`), falling back
+  to `WHATSAPP_CALL_ICE_SERVERS` if set.
+- Errors: `400 ICE_CONFIG_INVALID` (bad URL scheme, TURN without credential, unknown policy, `relay` without TURN);
+  `502 ICE_RELAY_UNAVAILABLE` when `relay` was requested but GOWA could not allocate a relay (TURN unreachable,
+  credential wrong or expired).
+- `GET /call/{id}` `stats.media_candidate_local` / `media_candidate_remote` show the selected path once connected:
+  `relay` means the media is going through the TURN server.
+- Cost/latency: every packet makes a round trip through the TURN server (~100 kbps per direction per call with
+  G.722 audio; video adds a few hundred kbps). Prefer a TURN region close to both sides.
 
 `/app/info` reports `live_calls: true` when the feature is on, so dashboards show call controls only then.
 
@@ -88,7 +134,7 @@ All routes are device scoped (`X-Device-Id`).
 | `POST /call/start` `{"phone": "628…", "video": false}` | Place a call; returns the call (`state: calling`) |
 | `GET /call/active` | The device's live call, or `null` |
 | `GET /call/{call_id}` | Live state with media stats, or the stored record of an ended call (survives restarts) |
-| `POST /call/{call_id}/media` `{"sdp": "<offer>"}` | Connect a browser; returns `{"type":"answer","sdp":…}`. Gather ICE first (no trickle). A new offer replaces the previous browser |
+| `POST /call/{call_id}/media` `{"sdp": "<offer>", "ice_servers"?: […], "ice_transport_policy"?: "all"\|"relay"}` | Connect a browser; returns `{"type":"answer","sdp":…}`. Gather ICE first (no trickle). A new offer replaces the previous browser. Optional TURN: see [TURN relay](#turn-relay) |
 | `POST /call/{call_id}/video` `{"enabled": true}` | Camera on/off; on a voice call, asks the contact to switch to video |
 | `POST /call/{call_id}/answer` | Answer a ringing incoming call |
 | `POST /call/{call_id}/reject` | Decline a ringing incoming call |
@@ -112,7 +158,16 @@ await pc.setRemoteDescription(results)
 ```
 
 Errors: `501 CALL_DISABLED`, `503 DEVICE_NOT_READY`, `409 DEVICE_BUSY`, `404 CALL_NOT_FOUND`, `409 CALL_STATE_CONFLICT`
-(also answering an outgoing or already answered call).
+(also answering an outgoing or already answered call), and on `/media` `400 ICE_CONFIG_INVALID` /
+`502 ICE_RELAY_UNAVAILABLE`.
+
+With a TURN relay, give the browser its own credentials and the same policy:
+
+```js
+const pc = new RTCPeerConnection({ iceServers: browserTurn, iceTransportPolicy: 'relay' })
+// … same as above, then:
+await post(`/call/${id}/media`, { sdp: pc.localDescription.sdp, ice_servers: gowaTurn, ice_transport_policy: 'relay' })
+```
 
 ## Webhook
 
