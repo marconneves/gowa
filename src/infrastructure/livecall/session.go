@@ -497,7 +497,7 @@ func SetVideo(callID string, enabled bool) (*Snapshot, error) {
 
 // ConnectBrowser answers a browser WebRTC offer carrying the operator's microphone and,
 // for video, camera. A later offer replaces the current browser connection.
-func ConnectBrowser(ctx context.Context, callID, offerSDP string) (string, error) {
+func ConnectBrowser(ctx context.Context, callID, offerSDP string, opts MediaOptions) (string, error) {
 	s := Get(callID)
 	if s == nil {
 		return "", ErrNotFound
@@ -512,13 +512,16 @@ func ConnectBrowser(ctx context.Context, callID, offerSDP string) (string, error
 
 	gctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if len(opts.ICEServers) > 0 {
+		logrus.Infof("livecall: call %s media with %s", s.id, opts) // redacted
+	}
 	bridge, answer, err := newBrowserBridge(gctx, offerSDP, bridgeHooks{
 		mic: s.mic,
 		onVideo: func(au []byte, dur time.Duration) {
 			// Errors mean video media is not up yet (not answered / not upgraded).
 			_ = call.SendVideoWithDuration(au, dur)
 		},
-	})
+	}, opts)
 	if err != nil {
 		return "", err
 	}
@@ -609,6 +612,11 @@ func (s *Session) Snapshot() *Snapshot {
 		snap.MediaState, _ = s.bridge.state.Load().(string)
 		snap.Stats["browser_rtp_in"] = s.bridge.rxPkts.Load()
 		snap.Stats["browser_frames_out"] = s.bridge.txFrames.Load()
+		if local, remote := s.bridge.selectedCandidates(); local != "" {
+			// "relay" here means media goes through the TURN server (no inbound port).
+			snap.Stats["media_candidate_local"] = local
+			snap.Stats["media_candidate_remote"] = remote
+		}
 		if s.bridge.HasVideo() {
 			snap.Stats["video_units_to_whatsapp"] = s.bridge.rxVideoUnits.Load()
 			snap.Stats["video_units_to_browser"] = s.bridge.txVideoUnits.Load()

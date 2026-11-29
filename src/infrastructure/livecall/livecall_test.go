@@ -156,7 +156,7 @@ func TestBrowserBridgeLoopback(t *testing.T) {
 	mic := newMicSource(nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	bridge, answer, err := newBrowserBridge(ctx, browser.LocalDescription().SDP, bridgeHooks{mic: mic})
+	bridge, answer, err := newBrowserBridge(ctx, browser.LocalDescription().SDP, bridgeHooks{mic: mic}, MediaOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestAnnouncedICEIPs(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	bridge, answer, err := newBrowserBridge(ctx, browser.LocalDescription().SDP, bridgeHooks{mic: newMicSource(nil)})
+	bridge, answer, err := newBrowserBridge(ctx, browser.LocalDescription().SDP, bridgeHooks{mic: newMicSource(nil)}, MediaOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestBrowserBridgeVideoLoopback(t *testing.T) {
 				idrUnits.Add(1)
 			}
 		},
-	})
+	}, MediaOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

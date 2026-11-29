@@ -2,6 +2,9 @@ package call
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"time"
 )
 
@@ -34,8 +37,61 @@ type SetCallVideoRequest struct {
 }
 
 // CallMediaRequest carries the browser's WebRTC SDP offer (non-trickle: gather ICE first).
+//
+// ICEServers/ICETransportPolicy configure GoWA's own side of the connection, e.g. a
+// TURN relay when neither GoWA nor the browser can receive inbound connections. The
+// credentials are short-lived and must never be logged, stored or returned.
 type CallMediaRequest struct {
-	SDP string `json:"sdp" form:"sdp"`
+	SDP                string      `json:"sdp" form:"sdp"`
+	ICEServers         []ICEServer `json:"ice_servers,omitempty"`
+	ICETransportPolicy string      `json:"ice_transport_policy,omitempty"` // "all" (default) or "relay"
+}
+
+// String never prints the SDP or ICE credentials.
+func (r CallMediaRequest) String() string {
+	return fmt.Sprintf("CallMediaRequest{sdp: %d bytes, ice_servers: %v, ice_transport_policy: %q}",
+		len(r.SDP), r.ICEServers, r.ICETransportPolicy)
+}
+
+// GoString keeps %#v from printing credentials.
+func (r CallMediaRequest) GoString() string { return r.String() }
+
+// ICEServer is a WebRTC RTCIceServer: urls may be a string or an array of
+// stun:/turn:/turns: URLs.
+type ICEServer struct {
+	URLs       ICEURLs `json:"urls"`
+	Username   string  `json:"username,omitempty"`
+	Credential string  `json:"credential,omitempty"`
+}
+
+// String redacts the credential (and the username, which TURN REST APIs often derive
+// from the credential's expiry and identity).
+func (s ICEServer) String() string {
+	cred := ""
+	if s.Username != "" || s.Credential != "" {
+		cred = " credential=[redacted]"
+	}
+	return fmt.Sprintf("{urls=%v%s}", []string(s.URLs), cred)
+}
+
+// GoString keeps %#v from printing credentials.
+func (s ICEServer) GoString() string { return s.String() }
+
+// ICEURLs accepts a single URL string or an array of URL strings.
+type ICEURLs []string
+
+func (u *ICEURLs) UnmarshalJSON(data []byte) error {
+	var one string
+	if err := json.Unmarshal(data, &one); err == nil {
+		*u = ICEURLs{one}
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(data, &many); err != nil {
+		return errors.New("urls must be a string or an array of strings")
+	}
+	*u = many
+	return nil
 }
 
 type CallMediaResponse struct {

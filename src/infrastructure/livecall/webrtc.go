@@ -144,14 +144,15 @@ func offerHasVideo(sdp string) bool {
 // newBrowserBridge answers the browser's SDP offer. The answer is returned only after
 // ICE gathering completes, so the browser needs no trickle-ICE channel. A video track
 // is negotiated only when the offer carries video.
-func newBrowserBridge(ctx context.Context, offerSDP string, hooks bridgeHooks) (*browserBridge, string, error) {
+func newBrowserBridge(ctx context.Context, offerSDP string, hooks bridgeHooks, opts MediaOptions) (*browserBridge, string, error) {
 	api, err := newWebRTCAPI()
 	if err != nil {
 		return nil, "", err
 	}
-	pc, err := api.NewPeerConnection(webrtc.Configuration{})
+	pc, err := api.NewPeerConnection(opts.peerConfiguration())
 	if err != nil {
-		return nil, "", err
+		// pion's configuration errors name the problem, not the credentials.
+		return nil, "", fmt.Errorf("%w: %v", ErrInvalidICE, err)
 	}
 	b := &browserBridge{pc: pc, enc: g722.NewEncoder(g722.Rate64000, 0)}
 	b.state.Store("new")
@@ -212,7 +213,30 @@ func newBrowserBridge(ctx context.Context, offerSDP string, hooks bridgeHooks) (
 	case <-ctx.Done():
 		return fail(errors.New("ICE gathering timed out"))
 	}
-	return b, pc.LocalDescription().SDP, nil
+	answerSDP := pc.LocalDescription().SDP
+	if opts.RelayOnly && !strings.Contains(answerSDP, " typ relay") {
+		// With policy relay and no relay candidate the browser can never connect:
+		// fail now (bad/expired TURN credentials or unreachable TURN server).
+		return fail(fmt.Errorf("%w: no relay candidate was allocated (check ice_servers reachability and credentials)", ErrRelayUnavailable))
+	}
+	return b, answerSDP, nil
+}
+
+// selectedCandidates reports the local/remote candidate types of the active ICE pair
+// ("host", "srflx", "relay"), or "" before ICE connects.
+func (b *browserBridge) selectedCandidates() (local, remote string) {
+	for _, sender := range b.pc.GetSenders() {
+		dtls := sender.Transport()
+		if dtls == nil || dtls.ICETransport() == nil {
+			continue
+		}
+		pair, err := dtls.ICETransport().GetSelectedCandidatePair()
+		if err != nil || pair == nil || pair.Local == nil || pair.Remote == nil {
+			continue
+		}
+		return pair.Local.Typ.String(), pair.Remote.Typ.String()
+	}
+	return "", ""
 }
 
 func (b *browserBridge) addTrack(track webrtc.TrackLocal) error {

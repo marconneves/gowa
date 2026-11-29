@@ -294,6 +294,12 @@ func initEnvConfig() {
 	if viper.IsSet("whatsapp_call_audio_ice_port") {
 		config.WhatsappCallAudioICEPort = viper.GetInt("whatsapp_call_audio_ice_port")
 	}
+	if v := strings.TrimSpace(viper.GetString("whatsapp_call_ice_servers")); v != "" {
+		config.WhatsappCallICEServers = v
+	}
+	if v := strings.TrimSpace(viper.GetString("whatsapp_call_ice_transport_policy")); v != "" {
+		config.WhatsappCallICETransportPolicy = v
+	}
 	if v := viper.GetString("app_tls_cert_file"); v != "" {
 		config.AppTLSCertFile = v
 	}

@@ -81,6 +81,11 @@ var (
 	// WhatsappCallAudioICEPort, when > 0, serves all browser WebRTC media on this one
 	// UDP and TCP port instead of random UDP ports, so it can be forwarded/firewalled.
 	WhatsappCallAudioICEPort = 0
+	// WhatsappCallICEServers is a JSON array of RTCIceServer used for GoWA's side of the
+	// browser connection when POST /call/:id/media carries no ice_servers (local tests).
+	WhatsappCallICEServers = ""
+	// WhatsappCallICETransportPolicy is "all" (default) or "relay" for that fallback.
+	WhatsappCallICETransportPolicy = ""
 	// AppTLSCertFile/AppTLSKeyFile serve HTTPS directly (browsers only expose the
 	// microphone on https or localhost).
 	AppTLSCertFile                       = ""

@@ -180,7 +180,15 @@ func (service serviceCall) ConnectCallMedia(ctx context.Context, callID string, 
 	if err != nil {
 		return domainCall.CallMediaResponse{}, err
 	}
-	answer, err := livecall.ConnectBrowser(ctx, s.Snapshot().CallID, request.SDP)
+	servers := make([]livecall.ICEServer, 0, len(request.ICEServers))
+	for _, srv := range request.ICEServers {
+		servers = append(servers, livecall.ICEServer{URLs: srv.URLs, Username: srv.Username, Credential: srv.Credential})
+	}
+	opts, err := livecall.NewMediaOptions(servers, request.ICETransportPolicy)
+	if err != nil {
+		return domainCall.CallMediaResponse{}, err // ErrInvalidICE: 400 ICE_CONFIG_INVALID
+	}
+	answer, err := livecall.ConnectBrowser(ctx, s.Snapshot().CallID, request.SDP, opts)
 	if err != nil {
 		return domainCall.CallMediaResponse{}, err
 	}

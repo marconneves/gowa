@@ -92,6 +92,10 @@ func liveCallError(c fiber.Ctx, err error) error {
 		status, code = fiber.StatusNotFound, "CALL_NOT_FOUND"
 	case errors.Is(err, livecall.ErrEnded), errors.Is(err, livecall.ErrState):
 		status, code = fiber.StatusConflict, "CALL_STATE_CONFLICT"
+	case errors.Is(err, livecall.ErrInvalidICE):
+		status, code = fiber.StatusBadRequest, "ICE_CONFIG_INVALID"
+	case errors.Is(err, livecall.ErrRelayUnavailable):
+		status, code = fiber.StatusBadGateway, "ICE_RELAY_UNAVAILABLE"
 	}
 	if status == 0 {
 		utils.PanicIfNeeded(err)
