@@ -2964,6 +2964,7 @@ func (r *SQLiteRepository) CreateIncomingCallRecord(ctx context.Context, evt *ev
 	meta := map[string]any{
 		"call_id":       evt.CallID,
 		"auto_rejected": autoRejected,
+		"direction":     "incoming",
 	}
 	if evt.RemotePlatform != "" {
 		meta["remote_platform"] = evt.RemotePlatform

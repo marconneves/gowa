@@ -10,7 +10,7 @@ rm -rf "$out"
 mkdir -p "$out/guides"
 cp "$here"/index.html "$here"/reference.html "$here"/guide.html "$here"/style.css "$out/"
 cp "$docs/openapi.yaml" "$out/openapi.yaml"
-for guide in labels webhook-payload chatwoot interactive-messages mcp-oauth media-storage neon; do
+for guide in labels calls webhook-payload chatwoot interactive-messages mcp-oauth media-storage neon; do
   cp "$docs/$guide.md" "$out/guides/$guide.md"
 done
 touch "$out/.nojekyll"

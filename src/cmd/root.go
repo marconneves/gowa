@@ -206,6 +206,11 @@ func initEnvConfig() {
 	if envUIToken := viper.GetString("app_ui_github_token"); envUIToken != "" {
 		config.AppUIGithubToken = envUIToken
 	}
+	if envUICache := viper.GetString("app_ui_cache_dir"); envUICache != "" {
+		// Serve a dashboard build from another directory (e.g. a local test build
+		// with APP_UI_AUTO_UPDATE=false). Default: storages/ui.
+		config.PathUICache = envUICache
+	}
 	if envUIPin := viper.GetString("app_ui_asset_sha256"); envUIPin != "" {
 		config.AppUIAssetSHA256 = envUIPin
 	}
@@ -274,6 +279,32 @@ func initEnvConfig() {
 	}
 	if viper.IsSet("whatsapp_auto_reject_call") {
 		config.WhatsappAutoRejectCall = viper.GetBool("whatsapp_auto_reject_call")
+	}
+	if !rootCmd.PersistentFlags().Changed("call-audio") && viper.IsSet("whatsapp_call_audio") {
+		config.WhatsappCallAudio = viper.GetBool("whatsapp_call_audio")
+	}
+	if v := strings.TrimSpace(viper.GetString("whatsapp_call_audio_ice_ips")); v != "" {
+		config.WhatsappCallAudioICEIPs = nil
+		for _, ip := range strings.Split(v, ",") {
+			if ip = strings.TrimSpace(ip); ip != "" {
+				config.WhatsappCallAudioICEIPs = append(config.WhatsappCallAudioICEIPs, ip)
+			}
+		}
+	}
+	if viper.IsSet("whatsapp_call_audio_ice_port") {
+		config.WhatsappCallAudioICEPort = viper.GetInt("whatsapp_call_audio_ice_port")
+	}
+	if v := strings.TrimSpace(viper.GetString("whatsapp_call_ice_servers")); v != "" {
+		config.WhatsappCallICEServers = v
+	}
+	if v := strings.TrimSpace(viper.GetString("whatsapp_call_ice_transport_policy")); v != "" {
+		config.WhatsappCallICETransportPolicy = v
+	}
+	if v := viper.GetString("app_tls_cert_file"); v != "" {
+		config.AppTLSCertFile = v
+	}
+	if v := viper.GetString("app_tls_key_file"); v != "" {
+		config.AppTLSKeyFile = v
 	}
 	if envPresenceOnConnect := viper.GetString("whatsapp_presence_on_connect"); envPresenceOnConnect != "" {
 		config.WhatsappPresenceOnConnect = envPresenceOnConnect
@@ -605,6 +636,12 @@ func initFlags() {
 		"auto-reject-call", "",
 		config.WhatsappAutoRejectCall,
 		`auto reject incoming calls --auto-reject-call <true/false> | example: --auto-reject-call=true`,
+	)
+	rootCmd.PersistentFlags().BoolVarP(
+		&config.WhatsappCallAudio,
+		"call-audio", "",
+		config.WhatsappCallAudio,
+		`EXPERIMENTAL: enable outbound voice calls with browser audio (meowcaller POC) --call-audio <true/false>`,
 	)
 	rootCmd.PersistentFlags().StringVarP(
 		&config.WhatsappPresenceOnConnect,

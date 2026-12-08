@@ -115,6 +115,7 @@ func registerMcpOAuth(app *fiber.App, dm *whatsapp.DeviceManager) (*mcpoauth.Ser
 		Message:    messageUsecase,
 		Group:      groupUsecase,
 		Newsletter: newsletterUsecase,
+		Call:       callUsecase,
 	})
 
 	return oauthServer, true, nil

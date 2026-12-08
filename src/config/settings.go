@@ -66,26 +66,44 @@ var (
 	// default "secret", are replaced at startup with a random per-process key
 	// so receivers are not asked to trust a key that ships in the documentation.
 	WhatsappWebhookSecret             = ""
-	WhatsappWebhookInsecureSkipVerify = false          // Skip TLS certificate verification for webhooks (insecure)
-	WhatsappWebhookEvents             []string         // Whitelist of events to forward to webhook (empty = all events)
-	WhatsappWebhookIgnoreJids         []string         // JIDs (or "@g.us"/"@s.whatsapp.net"/"@lid" wildcards) to skip when forwarding to webhooks
-	WhatsappWebhookAllDeviceReceipts           = false // Forward receipts from all linked devices, not only the primary device
-	WhatsappWebhookDeviceMergeGlobal           = false // Per-device webhook adds to the global WHATSAPP_WEBHOOK targets instead of replacing them
-	WhatsappAutoRejectCall                     = false // Auto-reject incoming calls
-	WhatsappLogLevel                           = "ERROR"
-	WhatsappSettingMaxImageSize       int64    = 20000000  // 20MB
-	WhatsappSettingMaxFileSize        int64    = 50000000  // 50MB
-	WhatsappSettingMaxVideoSize       int64    = 100000000 // 100MB
-	WhatsappSettingMaxDownloadSize    int64    = 500000000 // 500MB
-	WhatsappTypeUser                           = "@s.whatsapp.net"
-	WhatsappTypeGroup                          = "@g.us"
-	WhatsappTypeLid                            = "@lid"
-	WhatsappTypeNewsletter                     = "@newsletter"
-	WhatsappAccountValidation                  = true
-	WhatsappPresenceOnConnect                  = "unavailable" // Presence to send on connect: "available", "unavailable", or "none"
-	WhatsappPresencePulseEnabled               = true          // Periodically pulse presence available, then unavailable
-	WhatsappPresencePulseInterval              = 24 * time.Hour
-	WhatsappPresencePulseDuration              = 5 * time.Minute
+	WhatsappWebhookInsecureSkipVerify = false  // Skip TLS certificate verification for webhooks (insecure)
+	WhatsappWebhookEvents             []string // Whitelist of events to forward to webhook (empty = all events)
+	WhatsappWebhookIgnoreJids         []string // JIDs (or "@g.us"/"@s.whatsapp.net"/"@lid" wildcards) to skip when forwarding to webhooks
+	WhatsappWebhookAllDeviceReceipts  = false  // Forward receipts from all linked devices, not only the primary device
+	WhatsappWebhookDeviceMergeGlobal  = false  // Per-device webhook adds to the global WHATSAPP_WEBHOOK targets instead of replacing them
+	WhatsappAutoRejectCall            = false  // Auto-reject incoming calls
+	// WhatsappCallAudio enables the experimental outbound voice-call POC (meowcaller).
+	// It hooks whatsmeow internals, so it stays off unless explicitly enabled.
+	WhatsappCallAudio = false
+	// WhatsappCallAudioICEIPs are the IPs announced to the browser as WebRTC host
+	// candidates (e.g. a LAN/VPN address that is not a local interface).
+	WhatsappCallAudioICEIPs []string
+	// WhatsappCallAudioICEPort, when > 0, serves all browser WebRTC media on this one
+	// UDP and TCP port instead of random UDP ports, so it can be forwarded/firewalled.
+	WhatsappCallAudioICEPort = 0
+	// WhatsappCallICEServers is a JSON array of RTCIceServer used for GoWA's side of the
+	// browser connection when POST /call/:id/media carries no ice_servers (local tests).
+	WhatsappCallICEServers = ""
+	// WhatsappCallICETransportPolicy is "all" (default) or "relay" for that fallback.
+	WhatsappCallICETransportPolicy = ""
+	// AppTLSCertFile/AppTLSKeyFile serve HTTPS directly (browsers only expose the
+	// microphone on https or localhost).
+	AppTLSCertFile                       = ""
+	AppTLSKeyFile                        = ""
+	WhatsappLogLevel                     = "ERROR"
+	WhatsappSettingMaxImageSize    int64 = 20000000  // 20MB
+	WhatsappSettingMaxFileSize     int64 = 50000000  // 50MB
+	WhatsappSettingMaxVideoSize    int64 = 100000000 // 100MB
+	WhatsappSettingMaxDownloadSize int64 = 500000000 // 500MB
+	WhatsappTypeUser                     = "@s.whatsapp.net"
+	WhatsappTypeGroup                    = "@g.us"
+	WhatsappTypeLid                      = "@lid"
+	WhatsappTypeNewsletter               = "@newsletter"
+	WhatsappAccountValidation            = true
+	WhatsappPresenceOnConnect            = "unavailable" // Presence to send on connect: "available", "unavailable", or "none"
+	WhatsappPresencePulseEnabled         = true          // Periodically pulse presence available, then unavailable
+	WhatsappPresencePulseInterval        = 24 * time.Hour
+	WhatsappPresencePulseDuration        = 5 * time.Minute
 
 	// WhatsappProxy is forwarded to whatsmeow's *Client.SetProxyAddress before
 	// Connect. Accepts SOCKS5/HTTP/HTTPS schemes, e.g.
